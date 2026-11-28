@@ -118,7 +118,7 @@ acquire_lock_or_exit() {
 # Weekly: 86% \| Session: 32%"), or nothing when it should go ahead. A meter the
 # reader returns as null (no reading, or a stale one) never causes a skip.
 usage_skip_reason() {
-    "$SCRIPT_DIR/scripts/read-usage-meters.sh" "$LOG_FILE" | jq -r \
+    /bin/bash "$SCRIPT_DIR/scripts/read-usage-meters.sh" "$LOG_FILE" | jq -r \
         --argjson weekly_skip "$WEEKLY_SKIP_THRESHOLD" \
         --argjson session_skip "$SESSION_SKIP_THRESHOLD" '
         def percent: if . == null then "unknown" else "\(. * 100 | round)%" end;
