@@ -1,6 +1,6 @@
 # agents
 
-An unattended Claude Code orchestrator that maintains a fleet of GitHub repositories for one developer. Five times a day it reads each repo's issues and pull requests, delegates the work to subagents that each clone, fix, test, review, and open a PR, and requests a human review only once CI is green. The human merges; the agent does everything up to that point.
+An unattended Claude Code orchestrator that maintains a fleet of GitHub repositories for one developer. Every three hours it reads each repo's issues and pull requests, delegates the work to subagents that each clone, fix, test, review, and open a PR, and requests a human review only once CI is green. The human merges; the agent does everything up to that point.
 
 This repo is published as a working reference, not a product. It runs my real projects, it is opinionated about the stack it targets, and it assumes macOS. If you want to run your own, everything installation-specific is in one config file (see [Running your own](#running-your-own)).
 
@@ -8,7 +8,7 @@ This repo is published as a working reference, not a product. It runs my real pr
 
 ```mermaid
 flowchart TD
-    launchd[launchd, 5x daily] --> run[run.sh]
+    launchd[launchd, 8x daily] --> run[run.sh]
     run --> orch[Orchestrator<br/>Claude Code, Opus<br/>reads CLAUDE.md]
     orch --> scan[Scan pass, every repo]
     scan --> intake[Suggestion intake]
