@@ -320,6 +320,16 @@ If all 3 fail:
 
 If the task has no issue (PR-only maintenance), apply the same to the PR. The orchestrator skips any `blocked` PR/issue — a human triages and removes the label. If the human needs more information before deciding, they ask in a comment and reassign to `<agent>` (see Blocked Item Questions).
 
+## Held for a Decision
+
+Sometimes the orchestrator holds an item that the Task Queue rules would otherwise dispatch, because it needs a decision from `<human>` first. Examples: the acceptance criteria are unclear, or an earlier answer made the brief impossible. Never hold an item only in the orchestrator's own notes. On GitHub it looks workable, so `<human>` can't tell why nothing picked it up. Make the hold visible the same way as the Retry Limit:
+
+1. Comment the question on the item: what is unclear or impossible, the options with their tradeoffs, and a recommendation.
+2. Add `blocked`.
+3. Assign the item to `<human>`.
+
+The Task Queue then skips it like any other `blocked` item. `<human>` answers in a comment and removes `blocked`, and the next run picks the item up with the answer. If they need research first, they reassign it to `<agent>` (see Blocked Item Questions). Items that depend on the held one keep waiting through their Dependencies section, so don't label them as well.
+
 ## Blocked Item Questions
 
 A `blocked` item sometimes needs research before the human can decide. The human comments the question(s) and reassigns the item to `<agent>` (the agent's own GitHub account). That assignment is the hand-off signal. `blocked` stays on the whole time: answering never unblocks or starts work. `<agent>` assignment without `blocked` means nothing here.
@@ -545,7 +555,7 @@ After all repos, summarize grouped by repo:
 
 - Don't merge PRs — the human's job.
 - Don't skip tasks without flagging them.
-- Don't assume acceptance criteria; ask if unclear before delegating.
+- Don't assume acceptance criteria; ask if unclear before delegating, on the item itself (see Held for a Decision).
 - Don't open a PR if the repo already has 10 open agent PRs (owner's don't count); skip and continue.
 - Don't leave clone directories behind.
 
