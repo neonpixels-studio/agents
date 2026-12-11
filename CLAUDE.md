@@ -492,6 +492,7 @@ A repo with no E2E tests or database needs no env/keys file.
 ```bash
 npx neonctl branches create --name "agent-<task-slug>" --project-id "$NEON_PROJECT_ID" --api-key "$NEON_API_KEY"
 ```
+If the repo's CI forks its e2e branch from a named parent (dashboard's `e2e.yml` sets `PARENT_BRANCH_NAME: e2e`), add `--parent <that name>`. Without it the branch forks from the project's default branch, which in dashboard is production: the run then tests against a copy of production data and fails specs that expect an empty database.
 
 **3. Export `E2E_DATABASE_URL`** (branch name is a positional arg):
 ```bash
