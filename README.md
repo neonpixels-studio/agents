@@ -38,7 +38,7 @@ Every worker runs the same checks CI runs before it pushes, then gets an indepen
 - **Merging** is always the human's job.
 - **Review is requested only on green CI**, so a review request means "ready to merge pending your eyes", never "go fix this".
 - **`blocked`** stops the agent cold on an item. The human clears it.
-- **Assignment is a handoff.** An item assigned to the human is skipped. Reassigning a `blocked` item to the agent account with a question gets it researched and answered, never worked.
+- **Assignment is a handoff.** An item assigned to the human is skipped, except a Dependabot PR with failing CI, which the agent unassigns and fixes. Reassigning a `blocked` item to the agent account with a question gets it researched and answered, never worked.
 - **Digests are a gate.** The agent proposes improvements; only the boxes the human ticks become issues.
 - **Session limits.** `run.sh` skips a run when the last recorded usage reading is over the CLAUDE.md thresholds. When a run hits the plan's session limit anyway, `run.sh` records it as a rate limit rather than a crash, and the next scheduled run picks up where it left off.
 
