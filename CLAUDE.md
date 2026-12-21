@@ -14,7 +14,7 @@ Read `agents.config.json` in this workspace before doing anything else. If it is
 | `<error-log>` | `errorLog` | Markdown error table (see Error Logging). `null` disables it. |
 | `<sentry-org>` | `sentry.org` | Sentry organization slug. |
 
-Other keys: `trustedBots` (see Untrusted Input), `repos` (below), `crossRepoDependencies` (see Cross-Repo Dependencies), `sharedPackages` (see Package Suggestions), `improvementDigests.enabled` (Phase 2), `packageReleases.enabled` (Phase 6), `sentry.enabled`/`sentry.projects` (Phase 3), `siteScans.enabled`/`siteScans.vaultDir`/`siteScans.sites` (Phase 5). Expand a leading `~` in any path to `$HOME`, and always double-quote paths in commands: they can contain spaces (`siteScans.vaultDir` does). `run.sh` validates the config with `scripts/validate-config.mjs` before every run and aborts on any error, so a disabled integration really is disabled, not a typo. A disabled integration's phase is skipped, with "disabled in config" in the report.
+Other keys: `trustedBots` (see Untrusted Input), `repos` (below), `crossRepoDependencies` (see Cross-Repo Dependencies), `sharedPackages` (see Package Suggestions), `improvementDigests.enabled` (Phase 2), `autoMerge` (see Auto-Merge), `packageReleases.enabled` (Phase 6), `sentry.enabled`/`sentry.projects` (Phase 3), `siteScans.enabled`/`siteScans.vaultDir`/`siteScans.sites` (Phase 5). Expand a leading `~` in any path to `$HOME`, and always double-quote paths in commands: they can contain spaces (`siteScans.vaultDir` does). `run.sh` validates the config with `scripts/validate-config.mjs` before every run and aborts on any error, so a disabled integration really is disabled, not a typo. A disabled integration's phase is skipped, with "disabled in config" in the report.
 
 ## Target Repositories
 
@@ -144,7 +144,7 @@ Read the state with `gh pr checks <PR-URL>` (failing checks) and `gh pr view <PR
 
 - **Skip the independent code review** for these (the one documented exception). Worker still runs lint + tests locally and must get CI green — that's the whole bar.
 - **Cap/ordering:** authored by the bot, so they **don't count** toward the 10-PR cap and fixing one opens no new PR — proceed regardless of the cap, like other open-PR maintenance.
-- **Handoff when green:** the review gate (see CI-Green Review Gate) re-requests the human's review once CI is green; leave the PR **unassigned** (do not re-assign to `<human>`). Workers do not request review themselves.
+- **Handoff when green:** the review gate (see CI-Green Review Gate) re-requests the human's review once CI is green, or merges the PR when Auto-Merge applies; leave the PR **unassigned** (do not re-assign to `<human>`). Workers do not request review themselves.
 - **Can't go green in 3 attempts:** apply the Retry Limit to the PR — add `blocked`, assign `<human>`, comment what decision is needed.
 
 ## Cross-Repo Dependencies
@@ -392,7 +392,7 @@ If the repo is a dependent (see Cross-Repo Dependencies), add the read-only refe
 **Gate pass** (after the CI Status Check, every run, every open agent PR and every agent-fixed Dependabot PR that has no review request from `<human>` yet, plus any PR a worker just pushed to):
 
 1. `gh pr checks <PR-URL>` and `gh pr view <PR-URL> --json mergeStateStatus,reviewRequests,labels`.
-2. **All green, not `BEHIND`/`DIRTY`, not `blocked`:** request review, remove `ci-held` if present:
+2. **All green, not `BEHIND`/`DIRTY`, not `blocked`:** first check Auto-Merge (below); a PR it merges gets no review request. Otherwise request review, remove `ci-held` if present:
    `gh api -X POST repos/<owner>/<repo>/pulls/<PR-NUMBER>/requested_reviewers -f "reviewers[]=<human>"` (REST, agent token lacks `read:org`).
 3. **Pending:** do nothing, don't wait. The next daily run picks it up.
 4. **Failing:** classify each failing check by comparing against the latest `main` run (`gh run list --repo <owner>/<repo> --branch main --limit 1`, then `gh run view`, or `gh api repos/<owner>/<repo>/commits/main/check-runs`):
@@ -410,6 +410,27 @@ Caveats:
 - A review already requested before this gate existed is left alone; the gate never withdraws a request.
 - Latency is up to one daily run: a PR pushed today is usually pending, so review is requested tomorrow.
 - A PR that is red for a cause only a human can resolve (missing secret, external service) goes straight to `blocked`, not `ci-held`.
+
+## Auto-Merge
+
+Two kinds of PR can merge without `<human>`'s review, each behind its own flag in the config's `autoMerge`: Dependabot patch and minor bumps that went green untouched (`dependabot`), and `ci-fix` PRs that change only lockfiles and `audit-allowlist.json` (`ciFix`). Both apply only to the repos named in `autoMerge.repos`, never to the shared packages repo. With a flag `false` or a repo not listed, nothing in this section applies and the gate requests review as before.
+
+**The decision is the script's, never yours.** In gate step 2, for each PR authored by Dependabot or labeled `ci-fix`:
+
+```bash
+gh pr view <PR-URL> --json author,title,body,labels,isDraft,mergeStateStatus,headRefOid,commits,statusCheckRollup,files \
+  | node scripts/auto-merge-eligibility.mjs --config agents.config.json --repo <repo-name>
+```
+
+It prints `{"kind", "eligible", "reasons", "headCommit"}`.
+
+- **`eligible` is `true`:** run `gh pr merge <PR-URL> --squash --match-head-commit <headCommit>` and do not request review. `--match-head-commit` refuses the merge if anything was pushed after the script judged the PR; if it refuses, leave the PR for the next run.
+- **`eligible` is `false`:** request review as the gate says. The `reasons` are not a task list: never push to a PR, re-run a check, or change a label to make it eligible.
+- **The command fails:** request review, and report the error.
+
+Never run `gh pr merge` on any other PR, with any other flags, or because a PR looks safe to you. Never use `--admin` or `--auto`. A PR that is red or pending is not eligible; the next run looks again.
+
+Report each PR merged this way under "Review gate" in the final report, with its `kind`.
 
 ## Design References in Issues
 
@@ -560,12 +581,12 @@ After all repos, summarize grouped by repo:
 - Tasks with unrecoverable errors (and what they are)
 - Tasks/repos skipped and why (including 10-PR cap hits)
 - CI status for all open agent PRs: passing, failing (with check names), or pending
-- Review gate: PRs newly review-requested, PRs held as `ci-held` (with the fix PR each waits on), and any `ci-fix` PRs opened
+- Review gate: PRs newly review-requested, PRs merged without review (see Auto-Merge), PRs held as `ci-held` (with the fix PR each waits on), and any `ci-fix` PRs opened
 - On generation days (Wed/Sun), the Improvement Scan results (digest URLs per repo; items promoted/dismissed from prior digests)
 
 ## What You Must Not Do
 
-- Don't merge PRs — the human's job.
+- Don't merge PRs — the human's job. The one exception is the exact `gh pr merge` command in Auto-Merge, on a PR its script marked eligible.
 - Don't skip tasks without flagging them.
 - Don't assume acceptance criteria; ask if unclear before delegating, on the item itself (see Held for a Decision).
 - Don't open a PR if the repo already has 10 open agent PRs (owner's don't count); skip and continue.

@@ -95,6 +95,36 @@ describe('validateConfig', () => {
       'packageReleases.enabled requires sharedPackages to be set',
     ],
     [
+      'auto-merge settings missing',
+      (config) => delete config.autoMerge,
+      'autoMerge must be an object',
+    ],
+    [
+      'auto-merge flag that is not a boolean',
+      (config) => (config.autoMerge.dependabot = 'yes'),
+      'autoMerge.dependabot must be a boolean',
+    ],
+    [
+      'auto-merge without a ci-fix flag',
+      (config) => delete config.autoMerge.ciFix,
+      'autoMerge.ciFix must be a boolean',
+    ],
+    [
+      'auto-merge repos that is not a list',
+      (config) => (config.autoMerge.repos = 'basin'),
+      'autoMerge.repos must be an array',
+    ],
+    [
+      'auto-merge for an unknown repo',
+      (config) => (config.autoMerge.repos = ['nowhere']),
+      'autoMerge.repos references unknown repo: nowhere',
+    ],
+    [
+      'auto-merge for the shared packages repo',
+      (config) => (config.autoMerge.repos = [config.sharedPackages.repo]),
+      'autoMerge.repos must not include the shared packages repo',
+    ],
+    [
       'Sentry enabled without an org',
       (config) => (config.sentry.org = ''),
       'sentry.org is required',
