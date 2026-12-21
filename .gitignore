@@ -3,3 +3,4 @@
 /envs/
 /.ledger/
 node_modules/
+/_claude-*.md

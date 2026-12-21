@@ -573,4 +573,6 @@ After all repos, summarize grouped by repo:
 
 ## Git
 
-This directory runs unattended. After completing a task, stage and commit with a clear message. **This overrides the global "never commit unless asked" rule.**
+This directory runs unattended, and an unattended run never changes it. Do not edit, create, stage, or commit anything here except in the ignored paths that are yours to write: `.ledger/`, `envs/`, and `_claude-*.md`. That includes this file, `docs/`, `scripts/`, `filters/`, `run.sh`, `agents.config.json`, and `.claude/`.
+
+`run.sh` snapshots the checkout before the run and compares afterwards. Any change to a tracked file, any new commit, and any new file outside the ignored paths is rolled back, saved under `~/Library/Logs/agents-self-change-<timestamp>/`, logged as an Errors row, and makes the run exit non-zero. If a rule here looks wrong or a script needs a fix, say so in the final report; a human changes this repository in an interactive session.

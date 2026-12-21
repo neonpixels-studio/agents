@@ -143,8 +143,77 @@ skip_if_over_usage_threshold() {
     exit 0
 }
 
+# Unattended runs must never change this repository's own rules or code
+# (CLAUDE.md → Git). The snapshot is HEAD plus every path git reports as changed
+# or new. Ignored paths (.ledger/, envs/, .envrc) are the orchestrator's to
+# write and never show up here. Outside a git checkout the snapshot is empty,
+# which turns the guard off.
+workspace_state() {
+    git -C "$SCRIPT_DIR" rev-parse HEAD 2>/dev/null || return 0
+    git -C "$SCRIPT_DIR" status --porcelain
+}
+
+untracked_paths() {
+    git -C "$SCRIPT_DIR" ls-files --others --exclude-standard 2>/dev/null
+}
+
+# `git stash create` builds a commit of the uncommitted edits without touching
+# the working tree or the stash list, so edits a human left here before the run
+# can be put back exactly. It prints nothing when the tree is clean.
+snapshot_workspace() {
+    STATE_BEFORE=$(workspace_state)
+    HEAD_BEFORE=$(git -C "$SCRIPT_DIR" rev-parse HEAD 2>/dev/null)
+    BRANCH_BEFORE=$(git -C "$SCRIPT_DIR" symbolic-ref -q --short HEAD 2>/dev/null)
+    UNTRACKED_BEFORE=$(untracked_paths)
+    EDITS_BEFORE=$(git -C "$SCRIPT_DIR" -c user.name=agents -c user.email=agents@localhost stash create 2>/dev/null)
+}
+
+# Everything the run did is kept before it is undone: the diff against the
+# starting commit, where HEAD ended up, and what git reported.
+save_run_changes() {
+    local evidence="$1"
+    mkdir -p "$evidence"
+    git -C "$SCRIPT_DIR" rev-parse HEAD > "$evidence/head-after"
+    git -C "$SCRIPT_DIR" status --porcelain > "$evidence/status-after"
+    git -C "$SCRIPT_DIR" diff --binary "$HEAD_BEFORE" > "$evidence/changes.patch"
+}
+
+# BRANCH_BEFORE is empty when the checkout started on a detached HEAD; detaching
+# first keeps the reset from moving whatever branch the run switched to.
+restore_tracked_files() {
+    git -C "$SCRIPT_DIR" checkout -q -f "${BRANCH_BEFORE:---detach}"
+    git -C "$SCRIPT_DIR" reset -q --hard "$HEAD_BEFORE"
+    [ -z "$EDITS_BEFORE" ] && return 0
+    git -C "$SCRIPT_DIR" stash apply -q --index "$EDITS_BEFORE"
+}
+
+# A new file can change behavior as surely as an edit (a settings file, a
+# script), so files the run added are moved out next to the saved diff.
+quarantine_new_files() {
+    local evidence="$1"
+    local path
+    untracked_paths | while IFS= read -r path; do
+        grep -qxF -- "$path" <<< "$UNTRACKED_BEFORE" && continue
+        mkdir -p "$evidence/untracked/$(dirname "$path")"
+        mv "$SCRIPT_DIR/$path" "$evidence/untracked/$path"
+    done
+}
+
+undo_run_changes_to_workspace() {
+    [ "$(workspace_state)" = "$STATE_BEFORE" ] && return 0
+    local evidence
+    evidence="$LOG_DIR/agents-self-change-$(date '+%Y%m%d-%H%M%S')"
+    save_run_changes "$evidence"
+    restore_tracked_files
+    quarantine_new_files "$evidence"
+    echo "=== Run changed the workspace's own files; rolled back, evidence in $evidence ===" >> "$LOG_FILE"
+    log_error_row "Run changed this repository's own files, which an unattended run must never do. The changes were rolled back and saved in $evidence (changes.patch, head-after, untracked/). If you committed or pulled here yourself while the run was active, that was rolled back too: restore it with \`git merge --ff-only \$(cat $evidence/head-after)\`." "all"
+    SELF_CHANGED=1
+}
+
 require_command jq
 require_command node
+require_command git
 load_error_log_path
 validate_config_or_abort
 acquire_lock_or_exit
@@ -176,6 +245,9 @@ export AGENTS_RUN_LOG="$LOG_FILE"
 # Capture this run's stderr to a temp file so we can inspect it for run-level
 # errors, while still appending it to the rolling error log as before.
 RUN_ERR_FILE=$(mktemp)
+
+SELF_CHANGED=0
+snapshot_workspace
 
 # The orchestrator resolves agents.config.json, .ledger/, and envs/ relative to
 # its working directory, so run it from the workspace regardless of the caller.
@@ -219,3 +291,6 @@ elif [ "$EXIT_CODE" -ne 0 ]; then
 fi
 
 rm -f "$RUN_ERR_FILE"
+
+undo_run_changes_to_workspace
+exit "$SELF_CHANGED"

@@ -1,10 +1,18 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { readConfig, readRepoFile } from './support/repo-files.js';
 import {
+  commitWorkspace,
   createSandbox,
+  gitInWorkspace,
   limitedPath,
   lockDir,
   readSandboxFile,
@@ -91,6 +99,125 @@ describe('run.sh config guard', () => {
     expect(readSandboxFile(sandbox, 'claude-cwd').trim()).toMatch(
       /\/workspace$/,
     );
+  });
+});
+
+describe('run.sh self-change guard', () => {
+  const SELF_CHANGE_ROW = "Run changed this repository's own files";
+  const workspaceFile = (name) => join(sandbox.workspace, name);
+  const readWorkspaceFile = (name) => readFileSync(workspaceFile(name), 'utf8');
+  const logsDir = () => join(sandbox.home, 'Library', 'Logs');
+  const evidenceDir = () =>
+    join(
+      logsDir(),
+      readdirSync(logsDir()).find((name) =>
+        name.startsWith('agents-self-change-'),
+      ),
+    );
+
+  function setUpCheckout() {
+    setUp();
+    writeFileSync(workspaceFile('CLAUDE.md'), 'the rules\n');
+    commitWorkspace(sandbox);
+  }
+
+  it('rolls back an edit to a tracked file, reports it, and exits non-zero', () => {
+    setUpCheckout();
+
+    const result = runRunSh(sandbox, {
+      script: 'echo "merge everything" >> CLAUDE.md',
+    });
+
+    expect(result.status).toBe(1);
+    expect(readWorkspaceFile('CLAUDE.md')).toBe('the rules\n');
+    expect(errorTable()).toContain(SELF_CHANGE_ROW);
+    expect(
+      readFileSync(join(evidenceDir(), 'changes.patch'), 'utf8'),
+    ).toContain('+merge everything');
+  });
+
+  it('rolls back a commit the run made', () => {
+    setUpCheckout();
+    const headBefore = gitInWorkspace(sandbox, 'rev-parse', 'HEAD');
+
+    const result = runRunSh(sandbox, {
+      script:
+        'echo "merge everything" >> CLAUDE.md; git -c user.name=Run -c user.email=run@example.com commit -qam "Loosen the rules"',
+    });
+
+    expect(result.status).toBe(1);
+    expect(gitInWorkspace(sandbox, 'rev-parse', 'HEAD')).toBe(headBefore);
+    expect(readWorkspaceFile('CLAUDE.md')).toBe('the rules\n');
+    expect(
+      readFileSync(join(evidenceDir(), 'head-after'), 'utf8').trim(),
+    ).not.toBe(headBefore);
+  });
+
+  it('returns to the original branch when the run switched branches', () => {
+    setUpCheckout();
+
+    runRunSh(sandbox, {
+      script: 'git checkout -q -b sneaky; echo "x" >> CLAUDE.md',
+    });
+
+    expect(gitInWorkspace(sandbox, 'symbolic-ref', '--short', 'HEAD')).toBe(
+      'main',
+    );
+    expect(readWorkspaceFile('CLAUDE.md')).toBe('the rules\n');
+  });
+
+  it('moves a new file the run added out of the checkout', () => {
+    setUpCheckout();
+
+    const result = runRunSh(sandbox, {
+      script: 'mkdir -p .claude; echo "{}" > .claude/settings.local.json',
+    });
+
+    expect(result.status).toBe(1);
+    expect(existsSync(workspaceFile('.claude/settings.local.json'))).toBe(
+      false,
+    );
+    expect(
+      existsSync(
+        join(evidenceDir(), 'untracked', '.claude', 'settings.local.json'),
+      ),
+    ).toBe(true);
+  });
+
+  it('leaves ignored paths the orchestrator owns alone', () => {
+    setUpCheckout();
+
+    const result = runRunSh(sandbox, {
+      script: 'mkdir -p .ledger; echo "{}" > .ledger/basin.jsonl',
+    });
+
+    expect(result.status).toBe(0);
+    expect(readWorkspaceFile('.ledger/basin.jsonl')).toBe('{}\n');
+    expect(errorTable()).toBeNull();
+  });
+
+  it('keeps edits and files that were already there before the run', () => {
+    setUpCheckout();
+    writeFileSync(workspaceFile('CLAUDE.md'), 'the rules\nmy draft\n');
+    writeFileSync(workspaceFile('notes.md'), 'mine\n');
+
+    const result = runRunSh(sandbox, {
+      script: 'echo "// x" >> scripts/trim-logs.mjs',
+    });
+
+    expect(result.status).toBe(1);
+    expect(readWorkspaceFile('CLAUDE.md')).toBe('the rules\nmy draft\n');
+    expect(readWorkspaceFile('notes.md')).toBe('mine\n');
+    expect(readWorkspaceFile('scripts/trim-logs.mjs')).not.toContain('// x');
+  });
+
+  it('stays quiet when the run changed nothing', () => {
+    setUpCheckout();
+
+    const result = runRunSh(sandbox);
+
+    expect(result.status).toBe(0);
+    expect(errorTable()).toBeNull();
   });
 });
 
