@@ -36,6 +36,11 @@
   "packageReleases": {
     "enabled": true
   },
+  "autoMerge": {
+    "dependabot": false,
+    "ciFix": false,
+    "repos": []
+  },
   "sentry": {
     "enabled": true,
     "org": "neonpixels",

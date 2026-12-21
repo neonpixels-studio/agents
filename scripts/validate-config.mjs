@@ -34,6 +34,7 @@ export function validateConfig(config) {
     ...validateSharedPackages(config.sharedPackages, knownRepos),
     ...validateImprovementDigests(config.improvementDigests),
     ...validatePackageReleases(config.packageReleases, config.sharedPackages),
+    ...validateAutoMerge(config.autoMerge, config.sharedPackages, knownRepos),
     ...validateSentry(config.sentry, knownRepos),
     ...validateSiteScans(config.siteScans, knownRepos),
   ];
@@ -204,6 +205,30 @@ function validatePackageReleases(packageReleases, sharedPackages) {
   }
 
   return [];
+}
+
+function validateAutoMerge(autoMerge, sharedPackages, knownRepos) {
+  if (!isObject(autoMerge)) {
+    return ['autoMerge must be an object'];
+  }
+
+  const notBoolean = ['dependabot', 'ciFix']
+    .filter((key) => typeof autoMerge[key] !== 'boolean')
+    .map((key) => `autoMerge.${key} must be a boolean`);
+
+  if (!Array.isArray(autoMerge.repos)) {
+    return [...notBoolean, 'autoMerge.repos must be an array'];
+  }
+
+  const packagesRepo = autoMerge.repos.includes(sharedPackages?.repo)
+    ? ['autoMerge.repos must not include the shared packages repo']
+    : [];
+
+  return [
+    ...notBoolean,
+    ...unknownRepoErrors(autoMerge.repos, knownRepos, 'autoMerge.repos'),
+    ...packagesRepo,
+  ];
 }
 
 function validateSentry(sentry, knownRepos) {

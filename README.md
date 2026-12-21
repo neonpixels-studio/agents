@@ -35,7 +35,7 @@ Every worker runs the same checks CI runs before it pushes, then gets an indepen
 
 ### Where the human stays in the loop
 
-- **Merging** is always the human's job.
+- **Merging** is the human's job. The exception is opt-in: with `autoMerge` switched on for a repo, a green Dependabot patch or minor bump that nobody had to fix, or a `ci-fix` that changes only lockfiles and `audit-allowlist.json`, is merged without review. A script decides ([`scripts/auto-merge-eligibility.mjs`](scripts/auto-merge-eligibility.mjs)), not the model, and both flags ship off.
 - **Review is requested only on green CI**, so a review request means "ready to merge pending your eyes", never "go fix this".
 - **`blocked`** stops the agent cold on an item. The human clears it.
 - **Assignment is a handoff.** An item assigned to the human is skipped, except a Dependabot PR with failing CI, which the agent unassigns and fixes. Reassigning a `blocked` item to the agent account with a question gets it researched and answered, never worked.
@@ -102,6 +102,7 @@ Most of the interesting decisions are in comments and rationale lines in `CLAUDE
    | `errorLog` | Path to a markdown error table, or `null` to disable it. A leading `~` is expanded. |
    | `improvementDigests` | `enabled`. Set to `false` to stop generating new improvement digests; intake, promotion of an already-open digest, and feedback triage keep running. |
    | `packageReleases` | `enabled`. When `true` (and `sharedPackages` is set), a new published version of a shared package is checked against each consuming repo, and anything the repo could adopt is recorded as a held suggestion for the next digest. Version bumps stay with Dependabot. |
+   | `autoMerge` | `dependabot` and `ciFix` flags, and the `repos` they apply to. All off by default. When on, an eligible PR in a listed repo is merged without review (see Auto-Merge in `CLAUDE.md`). The shared packages repo cannot be listed. |
    | `sentry` | `enabled`, the org slug, and a repo-to-project map. |
    | `siteScans` | `enabled`, the directory holding `<domain> - WCAG.md` / `<domain> - SEO.md` scan files, and a repo-to-domain map. |
 
