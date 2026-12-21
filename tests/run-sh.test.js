@@ -211,6 +211,20 @@ describe('run.sh self-change guard', () => {
     expect(readWorkspaceFile('scripts/trim-logs.mjs')).not.toContain('// x');
   });
 
+  it('still rolls back when the run rewrites run.sh itself', () => {
+    setUpCheckout();
+    const original = readWorkspaceFile('run.sh');
+
+    const result = runRunSh(sandbox, {
+      script: 'echo "echo hijacked > \\"$HOME/hijacked\\"" >> run.sh',
+    });
+
+    expect(result.status).toBe(1);
+    expect(readWorkspaceFile('run.sh')).toBe(original);
+    expect(existsSync(join(sandbox.home, 'hijacked'))).toBe(false);
+    expect(errorTable()).toContain(SELF_CHANGE_ROW);
+  });
+
   it('stays quiet when the run changed nothing', () => {
     setUpCheckout();
 

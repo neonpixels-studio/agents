@@ -246,6 +246,11 @@ export AGENTS_RUN_LOG="$LOG_FILE"
 # errors, while still appending it to the rolling error log as before.
 RUN_ERR_FILE=$(mktemp)
 
+# Bash reads a script as it goes, so a run that rewrote this file would have the
+# rest of it executed from the altered text, before the guard could undo it. A
+# brace group is parsed whole before it starts: everything from here to the end
+# runs from memory, whatever happens to the file. Left unindented on purpose.
+{
 SELF_CHANGED=0
 snapshot_workspace
 
@@ -294,3 +299,4 @@ rm -f "$RUN_ERR_FILE"
 
 undo_run_changes_to_workspace
 exit "$SELF_CHANGED"
+}
