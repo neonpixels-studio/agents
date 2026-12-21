@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # Prints the latest usage-meter reading from a headless run log as JSON, with
 # both meters as 0-1 fractions: {"weekly":0.86,"session":0.32}
 #

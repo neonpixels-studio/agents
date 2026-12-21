@@ -24,7 +24,13 @@
 	<array>
 		<dict>
 			<key>Hour</key>
-			<integer>1</integer>
+			<integer>0</integer>
+			<key>Minute</key>
+			<integer>5</integer>
+		</dict>
+		<dict>
+			<key>Hour</key>
+			<integer>3</integer>
 			<key>Minute</key>
 			<integer>5</integer>
 		</dict>
@@ -36,13 +42,25 @@
 		</dict>
 		<dict>
 			<key>Hour</key>
-			<integer>11</integer>
+			<integer>9</integer>
 			<key>Minute</key>
 			<integer>5</integer>
 		</dict>
 		<dict>
 			<key>Hour</key>
-			<integer>16</integer>
+			<integer>12</integer>
+			<key>Minute</key>
+			<integer>5</integer>
+		</dict>
+		<dict>
+			<key>Hour</key>
+			<integer>15</integer>
+			<key>Minute</key>
+			<integer>5</integer>
+		</dict>
+		<dict>
+			<key>Hour</key>
+			<integer>18</integer>
 			<key>Minute</key>
 			<integer>5</integer>
 		</dict>

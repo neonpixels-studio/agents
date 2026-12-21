@@ -118,7 +118,7 @@ acquire_lock_or_exit() {
 # Weekly: 86% \| Session: 32%"), or nothing when it should go ahead. A meter the
 # reader returns as null (no reading, or a stale one) never causes a skip.
 usage_skip_reason() {
-    "$SCRIPT_DIR/scripts/read-usage-meters.sh" "$LOG_FILE" | jq -r \
+    /bin/bash "$SCRIPT_DIR/scripts/read-usage-meters.sh" "$LOG_FILE" | jq -r \
         --argjson weekly_skip "$WEEKLY_SKIP_THRESHOLD" \
         --argjson session_skip "$SESSION_SKIP_THRESHOLD" '
         def percent: if . == null then "unknown" else "\(. * 100 | round)%" end;
@@ -161,10 +161,10 @@ echo "=== Run started: $TIMESTAMP ===" >> "$ERR_FILE"
 # once the background-wait ceiling is hit (default 600000ms = 10 min). A clone +
 # tests + e2e + 3-round review + push + PR takes far longer than 10 min, so the
 # worker was being killed before it could open the PR. Raise the ceiling to 90
-# min: well above the slowest task, and well inside the shortest gap between
-# scheduled runs (4 hours, 21:05 to 01:05 in the launchd template), so a wedged
-# run self-terminates before the next one starts and never holds the lock across
-# slots. Both names are set to cover Claude Code's env-var naming
+# min: well above the slowest task, and well inside the 3-hour gap between
+# scheduled runs in the launchd template, so a run wedged on its first wave of
+# workers self-terminates before the next one starts. A long run can still cross
+# a slot; the lock skips that slot. Both names are set to cover Claude Code's env-var naming
 # drift; an unrecognized var is harmless.
 export CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=5400000
 export CLAUDE_ASYNC_AGENT_STALL_TIMEOUT_MS=5400000

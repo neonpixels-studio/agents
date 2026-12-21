@@ -1,6 +1,6 @@
 # agents
 
-An unattended Claude Code orchestrator that maintains a fleet of GitHub repositories for one developer. Five times a day it reads each repo's issues and pull requests, delegates the work to subagents that each clone, fix, test, review, and open a PR, and requests a human review only once CI is green. The human merges; the agent does everything up to that point.
+An unattended Claude Code orchestrator that maintains a fleet of GitHub repositories for one developer. Every three hours it reads each repo's issues and pull requests, delegates the work to subagents that each clone, fix, test, review, and open a PR, and requests a human review only once CI is green. The human merges; the agent does everything up to that point.
 
 This repo is published as a working reference, not a product. It runs my real projects, it is opinionated about the stack it targets, and it assumes macOS. If you want to run your own, everything installation-specific is in one config file (see [Running your own](#running-your-own)).
 
@@ -8,7 +8,7 @@ This repo is published as a working reference, not a product. It runs my real pr
 
 ```mermaid
 flowchart TD
-    launchd[launchd, 5x daily] --> run[run.sh]
+    launchd[launchd, 8x daily] --> run[run.sh]
     run --> orch[Orchestrator<br/>Claude Code, Opus<br/>reads CLAUDE.md]
     orch --> scan[Scan pass, every repo]
     scan --> intake[Suggestion intake]
@@ -38,8 +38,8 @@ Every worker runs the same checks CI runs before it pushes, then gets an indepen
 - **Merging** is always the human's job.
 - **Review is requested only on green CI**, so a review request means "ready to merge pending your eyes", never "go fix this".
 - **`blocked`** stops the agent cold on an item. The human clears it.
-- **Assignment is a handoff.** An item assigned to the human is skipped. Reassigning a `blocked` item to the agent account with a question gets it researched and answered, never worked.
-- **Digests are a gate.** The agent proposes improvements; only the boxes the human ticks become issues.
+- **Assignment is a handoff.** An item assigned to the human is skipped, except a Dependabot PR with failing CI, which the agent unassigns and fixes. Reassigning a `blocked` item to the agent account with a question gets it researched and answered, never worked.
+- **Digests are a gate.** The agent proposes improvements; only the boxes the human ticks become issues. To change a suggestion, tick its box and comment on the digest with its ID and what you want instead, before closing it.
 - **Session limits.** `run.sh` skips a run when the last recorded usage reading is over the CLAUDE.md thresholds. When a run hits the plan's session limit anyway, `run.sh` records it as a rate limit rather than a crash, and the next scheduled run picks up where it left off.
 
 ## Safety model

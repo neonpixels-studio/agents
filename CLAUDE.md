@@ -83,7 +83,7 @@ Tasks come from GitHub Issues and PRs for the current repo. On every run, treat 
        -f filters/trusted-comments.jq
    ```
    The result is `{trusted, dropped: {users, bots}}`. The PR is a task only when at least one `trusted` entry was posted after the PR's latest commit (`gh pr view <PR-URL> --json commits --jq '.commits[-1].committedDate'`); older entries were already addressed by that push. Report `dropped.users` per PR (bot drops are routine noise, like deploy-preview comments).
-5. **Dependabot PRs failing CI or behind main** (see Dependabot PRs): only those **not** assigned to `<human>` and not labeled `blocked`.
+5. **Dependabot PRs failing CI or behind main** (see Dependabot PRs): never those labeled `blocked`. One assigned to `<human>` counts only when its CI is failing.
 6. Issues labeled **P1**
 7. Issues labeled **P2**
 8. Issues labeled **P3**
@@ -91,7 +91,7 @@ Tasks come from GitHub Issues and PRs for the current repo. On every run, treat 
 
 Rules:
 - Don't pick up a task that already has an open PR.
-- Skip any issue **or Dependabot PR** assigned to `<human>` (note it in the report). Issues assigned to `<human>` are reserved for human triage; Dependabot PRs assigned to `<human>` are still in human review (see Dependabot PRs).
+- Skip any issue assigned to `<human>` (note it in the report); it is reserved for human triage. A Dependabot PR assigned to `<human>` is skipped the same way unless its CI is failing (see Dependabot PRs).
 - If an issue has a **Dependencies** section, skip it (and note it) if any listed issue is still open.
 - Skip any PR/issue labeled `blocked` — a human will clear it.
 - Skip any issue labeled `feedback` — it is an untriaged user-submitted report held for Feedback Triage (see Weekly Improvement Scan → Phase 4). Triage removes the label (converting to `bug`, or relabeling by priority on promotion) before it is ever workable.
@@ -119,9 +119,20 @@ Rules:
 
 Dependabot opens dependency bumps that often land red. The agent fixes CI so the human only reviews and merges.
 
-**Assignment-based handoff:** Dependabot assigns each PR to `<human>` by default. The human reviews, then **unassigns** to hand it to the agent.
-- Assigned to `<human>` → still in human review, **skip**.
-- Not assigned to `<human>` (and not `blocked`) → the agent's to fix.
+**Handoff:** Dependabot assigns each PR to `<human>` by default. The agent takes it over when the human **unassigns** it, or on its own when CI is failing. `blocked` always wins: skip the PR whoever it is assigned to.
+
+| Assigned to `<human>` | Failing checks | Only `BEHIND`/`DIRTY` | Green and current |
+| --------------------- | -------------- | --------------------- | ----------------- |
+| No                    | Fix            | Fix                   | Nothing to do     |
+| Yes                   | Take over      | Skip, in human review | Skip, in human review |
+
+**Taking over an assigned PR:** unassign `<human>` before spawning the worker, so later runs treat the PR as the agent's, and list it in the report as taken over:
+
+```bash
+gh api -X DELETE repos/<owner>/<repo>/issues/<PR-NUMBER>/assignees -f "assignees[]=<human>"
+```
+
+Pending checks are not failing, and neither are billing-blocked ones (see CI-Green Review Gate); neither is a reason to take over a PR.
 
 **Identify** by author (login `app/dependabot`, some setups `dependabot[bot]` — match either):
 
@@ -129,7 +140,7 @@ Dependabot opens dependency bumps that often land red. The agent fixes CI so the
 gh pr list --repo <owner>/<repo> --state open --json number,url,author,assignees,labels,mergeStateStatus --author "app/dependabot"
 ```
 
-Treat as a task when: not assigned to `<human>`, not `blocked`, and either failing checks (`gh pr checks <PR-URL>`) or `BEHIND`/`DIRTY` (`gh pr view <PR-URL> --json mergeStateStatus`).
+Read the state with `gh pr checks <PR-URL>` (failing checks) and `gh pr view <PR-URL> --json mergeStateStatus` (`BEHIND`/`DIRTY`), then apply the table.
 
 - **Skip the independent code review** for these (the one documented exception). Worker still runs lint + tests locally and must get CI green — that's the whole bar.
 - **Cap/ordering:** authored by the bot, so they **don't count** toward the 10-PR cap and fixing one opens no new PR — proceed regardless of the cap, like other open-PR maintenance.
@@ -154,7 +165,7 @@ A repo with a `pnpm-workspace.yaml` at its root is a **workspace repo**: one rep
 
 - **pnpm, never npm.** Install with `corepack enable && pnpm install --frozen-lockfile`. Run scripts with `pnpm <script>` from the repo root; target one package with `pnpm --filter <package-name> <script>`. Wherever this document names an `npm run` command, run the script of the same name with pnpm. Never create a `package-lock.json`.
 - **Local checks** are still whatever the `ci` job in `.github/workflows/ci.yml` runs, typically `pnpm lint`, `pnpm typecheck`, `pnpm test:ci`, and `pnpm build`.
-- **Every PR that changes a published package includes a changeset.** Add a file under `.changeset/` (`pnpm changeset`, or write it by hand) naming each changed package, the bump type, and a one-line summary written for the package's users. Bump types before 1.0: `patch` for fixes, `minor` for anything else, including breaking changes. Never `major` unless the issue says so. Changes to CI, tests, docs, or the repo's own tooling need no changeset. Never edit a package's `version` or `CHANGELOG.md` by hand, and never run `changeset version` or `changeset publish`.
+- **Every PR that changes a published package includes a changeset.** Add a file under `.changeset/` (`pnpm changeset`, or write it by hand) naming each changed package, the bump type, and a one-line summary written for the package's users. Bump types depend on the package's current version. Below 1.0.0: `patch` for fixes, `minor` for anything else, including breaking changes. From 1.0.0: `patch` for fixes, `minor` for anything added without breaking existing use, and a breaking change needs `major`. Never write a `major` changeset unless the issue says so: if the task cannot be done without breaking existing use and the issue does not ask for `major`, stop and hold the issue (see Held for a Decision). Changes to CI, tests, docs, or the repo's own tooling need no changeset. Never edit a package's `version` or `CHANGELOG.md` by hand, and never run `changeset version` or `changeset publish`.
 - **Never publish.** Workers never run `npm publish`, `pnpm publish`, or the release workflow, and never create or push tags. Publishing happens only when `<human>` merges the release PR.
 - **The release PR is not a task.** The release workflow opens a "Version Packages" PR from the `changeset-release/main` branch. It is not an agent PR: never push to it, fix it, merge `main` into it, request review on it, or count it toward the 10-PR cap. It rebuilds itself on every merge to `main`. Report it under "skipped" with its URL.
 - **Lockfile conflicts.** Concurrent PRs that add dependencies all edit `pnpm-lock.yaml`. In a behind-main or conflict task, take `main`'s lockfile and run `pnpm install` to regenerate it; never hand-merge it.
@@ -320,6 +331,16 @@ If all 3 fail:
 
 If the task has no issue (PR-only maintenance), apply the same to the PR. The orchestrator skips any `blocked` PR/issue — a human triages and removes the label. If the human needs more information before deciding, they ask in a comment and reassign to `<agent>` (see Blocked Item Questions).
 
+## Held for a Decision
+
+Sometimes the orchestrator holds an item that the Task Queue rules would otherwise dispatch, because it needs a decision from `<human>` first. Examples: the acceptance criteria are unclear, or an earlier answer made the brief impossible. Never hold an item only in the orchestrator's own notes. On GitHub it looks workable, so `<human>` can't tell why nothing picked it up. Make the hold visible the same way as the Retry Limit:
+
+1. Comment the question on the item: what is unclear or impossible, the options with their tradeoffs, and a recommendation.
+2. Add `blocked`.
+3. Assign the item to `<human>`.
+
+The Task Queue then skips it like any other `blocked` item. `<human>` answers in a comment and removes `blocked`, and the next run picks the item up with the answer. If they need research first, they reassign it to `<agent>` (see Blocked Item Questions). Items that depend on the held one keep waiting through their Dependencies section, so don't label them as well.
+
 ## Blocked Item Questions
 
 A `blocked` item sometimes needs research before the human can decide. The human comments the question(s) and reassigns the item to `<agent>` (the agent's own GitHub account). That assignment is the hand-off signal. `blocked` stays on the whole time: answering never unblocks or starts work. `<agent>` assignment without `blocked` means nothing here.
@@ -400,7 +421,7 @@ Full spec (ledger format, Phases 0-5, generator/ranker prompts, digest format, s
 
 Summary only:
 - **Phase 0, intake (daily):** harvest PR `has-suggestions` blocks and `/suggest` comments into the ledger as `held`. `has-package-suggestions` blocks go to the shared packages repo's ledger instead.
-- **Phase 1, promotion (daily):** a human-closed, unprocessed `improvement-digest` becomes issues (checked) or `rejected` ledger entries (unchecked). For `source: feedback` survivors, promotion **relabels the existing feedback issue in place** (no new issue).
+- **Phase 1, promotion (daily):** a human-closed, unprocessed `improvement-digest` becomes issues (checked) or `rejected` ledger entries (unchecked). A trusted comment on the digest changes what a checked item asks for. For `source: feedback` survivors, promotion **relabels the existing feedback issue in place** (no new issue).
 - **Phase 2, generation (Wed/Sun only, only when `improvementDigests.enabled`):** generator (Sonnet) + ranker (Opus) produce one digest per repo; skip if one was created today or one is still open.
 - **Phase 3, Sentry intake (daily):** top unresolved production errors become `bug` + `sentry` issues directly (no digest); 5 per run, ceiling of 10 open per repo. Content-Security-Policy reports sit below error level, so a separate step files those seen 5+ times in 14 days as `bug` + `sentry` + `csp` (2 per run, same ceiling). Closed issues sync back to Sentry: completed = resolved in next release, not planned = archived until escalating; either returning reopens the GitHub issue.
 - **Phase 4, feedback triage (daily):** classify user `feedback` issues (locked-down Sonnet session: read-only tools, no shell) — confident defects auto-convert to `bug`; the rest intake to the ledger as `source: feedback` (kept on the `feedback` hold label) to ride the digest like any suggestion; duplicates close into the earliest. Runs before Phase 2.
@@ -482,6 +503,7 @@ A repo with no E2E tests or database needs no env/keys file.
 ```bash
 npx neonctl branches create --name "agent-<task-slug>" --project-id "$NEON_PROJECT_ID" --api-key "$NEON_API_KEY"
 ```
+If the repo's CI forks its e2e branch from a named parent (dashboard's CI forks from `e2e`), add `--parent <that name>`. Without it the branch forks from the project's default branch, which in dashboard is production: the run then tests against a copy of production data and fails specs that expect an empty database.
 
 **3. Export `E2E_DATABASE_URL`** (branch name is a positional arg):
 ```bash
@@ -545,7 +567,7 @@ After all repos, summarize grouped by repo:
 
 - Don't merge PRs — the human's job.
 - Don't skip tasks without flagging them.
-- Don't assume acceptance criteria; ask if unclear before delegating.
+- Don't assume acceptance criteria; ask if unclear before delegating, on the item itself (see Held for a Decision).
 - Don't open a PR if the repo already has 10 open agent PRs (owner's don't count); skip and continue.
 - Don't leave clone directories behind.
 
