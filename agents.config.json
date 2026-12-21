@@ -37,9 +37,9 @@
     "enabled": true
   },
   "autoMerge": {
-    "dependabot": false,
-    "ciFix": false,
-    "repos": []
+    "dependabot": true,
+    "ciFix": true,
+    "repos": ["basin"]
   },
   "sentry": {
     "enabled": true,

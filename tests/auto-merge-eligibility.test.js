@@ -277,11 +277,13 @@ describe('autoMergeDecision settings', () => {
     );
   });
 
-  it('holds everything with the settings as committed', () => {
-    const committed = readConfig();
+  it('holds everything when the settings are missing entirely', () => {
+    const { autoMerge: _removed, ...withoutSettings } = readConfig();
 
-    expect(decide(dependabotPullRequest(), committed).eligible).toBe(false);
-    expect(decide(ciFixPullRequest(), committed).eligible).toBe(false);
+    expect(decide(dependabotPullRequest(), withoutSettings).eligible).toBe(
+      false,
+    );
+    expect(decide(ciFixPullRequest(), withoutSettings).eligible).toBe(false);
   });
 });
 
@@ -298,7 +300,7 @@ describe('auto-merge-eligibility.mjs command', () => {
 
   it('prints the decision for the pull request on stdin', () => {
     const result = run(
-      ['--config', repoPath('agents.config.json'), '--repo', REPO],
+      ['--config', repoPath('agents.config.json'), '--repo', 'not-a-repo'],
       JSON.stringify(dependabotPullRequest()),
     );
 
@@ -306,6 +308,7 @@ describe('auto-merge-eligibility.mjs command', () => {
     expect(JSON.parse(result.stdout)).toMatchObject({
       kind: 'dependabot',
       eligible: false,
+      headCommit: HEAD,
     });
   });
 
