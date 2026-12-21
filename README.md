@@ -52,6 +52,7 @@ The orchestrator and its workers run unattended with `--dangerously-skip-permiss
 - **Workers never see production credentials.** This box only holds local and e2e decryption keys; it never deploys.
 - **Every e2e run gets a throwaway Neon database branch**, deleted unconditionally afterwards.
 - **Workers write only inside their own `/tmp` clone.** Only the orchestrator and `run.sh` write logs and ledgers.
+- **A run cannot rewrite its own rules.** `run.sh` snapshots this checkout before each run. If the run edits a tracked file, commits, or adds a file outside the ignored paths, `run.sh` rolls it back, keeps the diff under `~/Library/Logs/agents-self-change-<timestamp>/`, logs an Errors row, and exits non-zero. Rules and scripts change only through a pull request a human merges.
 
 What this does not cover: workers run as the same OS user as everything else on the box, so the prompt rules and gates above stop a worker that has been *misled*, not one that has been *hijacked* into actively attacking. Anything that user can read, a hijacked worker can read. Keep credentials on the box down to the agent account's own; in particular, don't stay logged in to `gh` as the human reviewer, or a hijacked worker could approve and merge its own PRs.
 
@@ -123,6 +124,7 @@ Most of the interesting decisions are in comments and rationale lines in `CLAUDE
 ### Known limitations
 
 - **Usage meters lag by one event.** Headless runs emit stream-json, and each `rate_limit_event` carries the five-hour (session) and seven-day (weekly) utilization. `run.sh` skips a run when the latest reading is over the CLAUDE.md thresholds, and the orchestrator re-checks after each subagent with `scripts/read-usage-meters.sh`. A reading is only as fresh as the last API call, and interactive sessions spend the same meters without writing to this log, so a reading is ignored once its window has reset (a session reading is therefore never more than five hours old). `run.sh` still catches a session-limit rejection after the fact and logs it as a rate limit, not a crash.
+- **The self-change guard cannot tell a run's changes from yours.** If you commit, pull, or edit tracked files in the live checkout while a run is active, the guard rolls that back too and reports it. Nothing is lost: the Errors row names the folder holding the diff and the commit to fast-forward to. Work in a separate clone or a `git worktree` while runs are scheduled.
 - **macOS only.** The log paths and the scheduler assume it.
 - **CI proves Linux, not macOS.** The `run.sh` tests run on `ubuntu-latest`, so they can't catch BSD-vs-GNU differences in `date`, `ps`, or `sed`. The pre-commit hook runs the same suite on the Mac before every commit, which is the only macOS coverage; there is no macOS CI job, to save billed minutes.
 - **The stack is opinionated.** Swapping out GitHub, dotenvx, or Neon means editing the spec, not the config.

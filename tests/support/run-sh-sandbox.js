@@ -17,10 +17,12 @@ import { repoPath } from './repo-files.js';
 // `direnv exec <dir> <command...>` only loads .envrc; the stub just runs the command.
 const DIRENV_STUB = '#!/bin/bash\nshift 2\nexec "$@"\n';
 
-// Stands in for `claude -p`: records that it ran (and from where), then emits
-// whatever output and exit code the test asked for.
+// Stands in for `claude -p`: records that it ran (and from where), runs the
+// shell snippet the test supplied from the workspace (to play a run that touches
+// files), then emits whatever output and exit code the test asked for.
 const CLAUDE_STUB = `#!/bin/bash
 pwd > "$HOME/claude-cwd"
+eval "\${STUB_SCRIPT:-}"
 printf '%s' "\${AGENTS_RUN_LOG:-}" > "$HOME/claude-run-log"
 printf '%s' "\${STUB_STDOUT:-}"
 printf '%s' "\${STUB_STDERR:-}" >&2
@@ -77,6 +79,30 @@ export function createSandbox({ config } = {}) {
   return sandbox;
 }
 
+const GIT_IDENTITY = [
+  '-c',
+  'user.name=Test',
+  '-c',
+  'user.email=test@example.com',
+];
+
+export function gitInWorkspace(sandbox, ...args) {
+  const result = spawnSync('git', [...GIT_IDENTITY, ...args], {
+    cwd: sandbox.workspace,
+    encoding: 'utf8',
+  });
+  return result.stdout.trim();
+}
+
+// Turns the sandbox workspace into a committed checkout that ignores the same
+// paths the real one does, so run.sh's self-change guard has something to guard.
+export function commitWorkspace(sandbox) {
+  writeFileSync(join(sandbox.workspace, '.gitignore'), '/envs/\n/.ledger/\n');
+  gitInWorkspace(sandbox, 'init', '-q', '-b', 'main');
+  gitInWorkspace(sandbox, 'add', '-A');
+  gitInWorkspace(sandbox, 'commit', '-q', '-m', 'Initial workspace');
+}
+
 export function removeSandbox(sandbox) {
   rmSync(sandbox.root, { recursive: true, force: true });
 }
@@ -104,6 +130,7 @@ export function runRunSh(sandbox, stub = {}, path = undefined) {
       STUB_STDOUT: stub.stdout ?? '',
       STUB_STDERR: stub.stderr ?? '',
       STUB_EXIT: String(stub.exitCode ?? 0),
+      STUB_SCRIPT: stub.script ?? '',
     },
   });
 }
