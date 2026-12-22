@@ -9,3 +9,9 @@ export CLAUDE_CODE_OAUTH_TOKEN=
 # internal integration) with scopes: org:read, project:read, event:read, and
 # event:write (event:write lets the run resolve/archive Sentry issues when the GitHub issue closes).
 export SENTRY_AUTH_TOKEN=
+# A git config file on this machine's own disk, for the run and its workers to
+# use in place of ~/.gitconfig. Set it when ~/.gitconfig lives on a synced drive
+# (iCloud, Dropbox): a read of a synced file can stall and hang a git command.
+# README > Setup shows how to create the file. Leave this commented out to keep
+# using ~/.gitconfig: an empty value would make git read no global config at all.
+# export GIT_CONFIG_GLOBAL="$HOME/.config/agents/gitconfig"

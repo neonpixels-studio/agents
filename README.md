@@ -86,7 +86,7 @@ Most of the interesting decisions are in comments and rationale lines in `CLAUDE
 
 - macOS (launchd, `~/Library/Logs`)
 - [Claude Code](https://docs.claude.com/en/docs/claude-code) on a plan with enough usage for unattended runs
-- `gh`, `git`, `jq`, `direnv`, Node and `npx` (`run.sh` checks for `jq` and `node` before every run)
+- `gh`, `git`, `jq`, `direnv`, `perl`, Node and `npx` (`run.sh` checks for `jq`, `node`, `git`, and `perl` before every run; macOS ships `perl`)
 - A separate GitHub account for the agent, with write access to every target repo (collaborator or org member) and a token scoped `repo` and `workflow`
 
 ### Setup
@@ -114,7 +114,19 @@ Most of the interesting decisions are in comments and rationale lines in `CLAUDE
 2. Run `npm install`. It installs the test tooling and the pre-commit hook, and from then on every commit in this directory runs lint and tests. That needs `jq` and `node` on the PATH; `shellcheck` and `gitleaks` are optional locally (skipped with a notice, enforced in CI). After a pull that changes `package.json` or the lockfile, the post-merge hook only reminds you to run `npm ci`; it never installs on its own.
 3. Copy `.envrc.sample` to `.envrc`, fill it in (`claude setup-token` for the OAuth token), and run `direnv allow`.
 4. For each repo with e2e tests, put its dotenvx decryption keys in `envs/<repo-name>.keys` (gitignored). If the spec check should reach deploy previews that sit behind a team login, also save a Playwright `storageState` file for a preview-only account as `envs/netlify-preview.session.json`. Use an account that can only view previews, never one that can deploy; the session expires and has to be renewed by signing in again.
-5. Install the schedule:
+5. If `~/.gitconfig` lives on a synced drive (iCloud, Dropbox, or a symlink into one), give the runs a git config on this machine's own disk. A read of a synced file can stall under launchd, and a stalled read hangs the git command that made it. Check with `ls -l ~/.gitconfig`. Create the file with the identity and the credential helper the workers should use:
+
+   ```bash
+   mkdir -p ~/.config/agents
+   git config --file ~/.config/agents/gitconfig user.name "Your Name"
+   git config --file ~/.config/agents/gitconfig user.email "you@example.com"
+   git config --file ~/.config/agents/gitconfig "credential.https://github.com.helper" ""
+   git config --file ~/.config/agents/gitconfig --add "credential.https://github.com.helper" '!gh auth git-credential'
+   ```
+
+   Then uncomment `GIT_CONFIG_GLOBAL` in `.envrc` and run `direnv allow` again. The orchestrator and every worker then read that file and never open `~/.gitconfig`. Anything else your own config sets (aliases, a global ignore file) is not carried over; add what the workers need. If `gh` is not on the launchd `PATH`, write its full path in the helper line.
+6. If you use the post-deploy check (`deployWorkflows` plus `sentry.projects`), turn on a Sentry cron monitor for each scheduled job in those projects. The check reports a disabled monitor as "scheduled jobs not watched", because it says nothing about whether the job ran.
+7. Install the schedule:
 
    ```bash
    sed -e "s#__WORKSPACE__#$PWD#g" -e "s#__HOME__#$HOME#g" -e "s#__PATH__#$PATH#g" \
@@ -125,12 +137,13 @@ Most of the interesting decisions are in comments and rationale lines in `CLAUDE
 
    To use your own label, change it in three places together or `npm run launch` stops working: the plist's `Label`, the installed file name (`~/Library/LaunchAgents/<label>.plist`), and the `launch` script in `package.json`.
 
-6. `npm run launch` starts a run immediately; `npm run logs` tails it.
+8. `npm run launch` starts a run immediately; `npm run logs` tails it.
 
 ### Known limitations
 
 - **Usage meters lag by one event.** Headless runs emit stream-json, and each `rate_limit_event` carries the five-hour (session) and seven-day (weekly) utilization. `run.sh` skips a run when the latest reading is over the CLAUDE.md thresholds, and the orchestrator re-checks after each subagent with `scripts/read-usage-meters.sh`. A reading is only as fresh as the last API call, and interactive sessions spend the same meters without writing to this log, so a reading is ignored once its window has reset (a session reading is therefore never more than five hours old). `run.sh` still catches a session-limit rejection after the fact and logs it as a rate limit, not a crash.
 - **The self-change guard cannot tell a run's changes from yours.** If you commit, pull, or edit tracked files in the live checkout while a run is active, the guard rolls that back too and reports it. Nothing is lost: the Errors row names the folder holding the diff and the commit to fast-forward to. Work in a separate clone or a `git worktree` while runs are scheduled.
+- **A hung run is stopped by a later one, not at once.** A run that still holds the lock after six hours is stopped by the next scheduled run, which logs an Errors row and takes its place. Until then every slot is skipped with a "previous run still active" row. The self-change guard's own git calls have a 60-second limit and abort the run with an Errors row; git commands run by the orchestrator and the workers have no limit.
 - **macOS only.** The log paths and the scheduler assume it.
 - **CI proves Linux, not macOS.** The `run.sh` tests run on `ubuntu-latest`, so they can't catch BSD-vs-GNU differences in `date`, `ps`, or `sed`. The pre-commit hook runs the same suite on the Mac before every commit, which is the only macOS coverage; there is no macOS CI job, to save billed minutes.
 - **The stack is opinionated.** Swapping out GitHub, dotenvx, or Neon means editing the spec, not the config.

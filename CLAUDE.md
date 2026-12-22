@@ -834,7 +834,7 @@ Examples:
 | June 8th, 2026 | agents | farflung | Task failed: <issue URL>, <brief reason> |
 ```
 
-**Run-level errors are logged by `run.sh`** (not the orchestrator), same file, `item` = `all`: a run skipped for lock contention, a run terminated because a background subagent was killed at the wait ceiling, and any non-zero exit of the headless `claude` process.
+**Run-level errors are logged by `run.sh`** (not the orchestrator), same file, `item` = `all`: a run skipped for lock contention, a previous run stopped because it still held the lock after six hours, a run aborted because git did not answer in this checkout, a run terminated because a background subagent was killed at the wait ceiling, and any non-zero exit of the headless `claude` process.
 
 ## CI Status Check
 

@@ -14,6 +14,16 @@ ERROR_LOG_FILE=""
 WEEKLY_SKIP_THRESHOLD=0.85
 SESSION_SKIP_THRESHOLD=0.75
 
+# A run normally ends well inside two schedule slots. One still holding the
+# lock after this long is treated as hung and stopped by the next run.
+MAX_RUN_SECONDS=21600
+STOP_GRACE_SECONDS=5
+
+# The guard's git calls take milliseconds. The override exists for the tests.
+GUARD_GIT_TIMEOUT_SECONDS="${AGENTS_GUARD_GIT_TIMEOUT_SECONDS:-60}"
+# What the shell reports for a command ended by SIGALRM (128 + 14).
+TIMED_OUT_STATUS=142
+
 ordinal_date() {
     local day month year suffix
     day=$(date +%-d)
@@ -88,10 +98,52 @@ validate_config_or_abort() {
     abort_run "$CONFIG_FILE is invalid"
 }
 
+# Only the run that wrote the lock removes it, so a run stopped for hanging
+# cannot take the lock of the run that replaced it down with it.
+# shellcheck disable=SC2329  # invoked by the EXIT trap in take_lock
+release_lock() {
+    [ "$(cat "$LOCK_DIR/pid" 2>/dev/null)" = "$$" ] || return 0
+    rm -rf "$LOCK_DIR"
+}
+
 take_lock() {
     mkdir "$LOCK_DIR" 2>/dev/null || return 1
     echo $$ > "$LOCK_DIR/pid"
-    trap 'rm -rf "$LOCK_DIR"' EXIT
+    trap release_lock EXIT
+}
+
+previous_run_alive() {
+    local lock_pid="$1"
+    [ -n "$lock_pid" ] || return 1
+    kill -0 "$lock_pid" 2>/dev/null || return 1
+    ps -p "$lock_pid" -o command= 2>/dev/null | grep -q "run.sh"
+}
+
+lock_age_seconds() {
+    perl -e 'my @file = stat shift; print @file ? time - $file[9] : 0' "$LOCK_DIR/pid"
+}
+
+process_tree() {
+    local pid="$1"
+    local child
+    echo "$pid"
+    for child in $(pgrep -P "$pid"); do
+        process_tree "$child"
+    done
+}
+
+# A hung run never reaches its own cleanup, so it would hold the lock and block
+# the schedule until someone noticed. Its children go with it: the stuck
+# process is usually one of them.
+stop_hung_run() {
+    local lock_pid="$1"
+    local pids
+    pids=$(process_tree "$lock_pid")
+    xargs kill <<< "$pids" 2>/dev/null
+    sleep "$STOP_GRACE_SECONDS"
+    xargs kill -9 <<< "$pids" 2>/dev/null
+    echo "=== Stopped previous run (PID $lock_pid): still holding the lock after $((MAX_RUN_SECONDS / 3600)) hours ($TIMESTAMP) ===" >> "$LOG_FILE"
+    log_error_row "Stopped a previous run (PID $lock_pid) that still held the lock after $((MAX_RUN_SECONDS / 3600)) hours, and started this one in its place. It was hung or far over its normal length; the end of its output in agents.log shows where it stopped." "all"
 }
 
 acquire_lock_or_exit() {
@@ -99,10 +151,14 @@ acquire_lock_or_exit() {
 
     local lock_pid
     lock_pid=$(cat "$LOCK_DIR/pid" 2>/dev/null)
-    if [ -n "$lock_pid" ] && kill -0 "$lock_pid" 2>/dev/null && ps -p "$lock_pid" -o command= 2>/dev/null | grep -q "run.sh"; then
+    if previous_run_alive "$lock_pid" && [ "$(lock_age_seconds)" -lt "$MAX_RUN_SECONDS" ]; then
         echo "=== Run skipped: previous run (PID $lock_pid) still active ($TIMESTAMP) ===" >> "$LOG_FILE"
         log_error_row "Run skipped: previous run (PID $lock_pid) still active" "all"
         exit 0
+    fi
+
+    if previous_run_alive "$lock_pid"; then
+        stop_hung_run "$lock_pid"
     fi
 
     echo "=== Removing stale lock from PID ${lock_pid:-unknown} ($TIMESTAMP) ===" >> "$LOG_FILE"
@@ -146,9 +202,22 @@ skip_if_over_usage_threshold() {
 # Every git call the guard makes goes through here. It reads only this
 # checkout's own config: the user's global gitconfig can sit on a synced drive
 # where a read stalls forever, and a run that hangs before it starts holds the
-# lock and blocks every run after it.
+# lock and blocks every run after it. For the same reason every call has a time
+# limit: macOS ships no `timeout`, so perl sets an alarm and becomes git, which
+# the alarm then ends.
 workspace_git() {
-    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$SCRIPT_DIR" "$@"
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+        perl -e 'alarm shift; exec @ARGV' "$GUARD_GIT_TIMEOUT_SECONDS" git -C "$SCRIPT_DIR" "$@"
+}
+
+# Without git the guard cannot see what the run changes, and a run that cannot
+# be guarded must not start. Outside a git checkout git answers at once (with
+# an error), and the guard is off as before.
+abort_if_git_does_not_answer() {
+    workspace_git rev-parse --git-dir >/dev/null 2>&1
+    [ $? -eq "$TIMED_OUT_STATUS" ] || return 0
+    log_error_row "Run aborted: git did not answer within ${GUARD_GIT_TIMEOUT_SECONDS}s in this checkout, so the run could not be guarded and never started. Run \`git -C $SCRIPT_DIR status\` by hand to see what it is waiting on." "all"
+    abort_run "git did not answer within ${GUARD_GIT_TIMEOUT_SECONDS}s"
 }
 
 # Unattended runs must never change this repository's own rules or code
@@ -222,6 +291,7 @@ undo_run_changes_to_workspace() {
 require_command jq
 require_command node
 require_command git
+require_command perl
 load_error_log_path
 validate_config_or_abort
 acquire_lock_or_exit
@@ -260,6 +330,7 @@ RUN_ERR_FILE=$(mktemp)
 # runs from memory, whatever happens to the file. Left unindented on purpose.
 {
 SELF_CHANGED=0
+abort_if_git_does_not_answer
 snapshot_workspace
 
 # The orchestrator resolves agents.config.json, .ledger/, and envs/ relative to
