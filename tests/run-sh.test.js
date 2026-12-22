@@ -1,9 +1,11 @@
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -23,8 +25,18 @@ import { rateLimitEvent, runLogWith } from './support/usage-events.js';
 
 const ERROR_LOG = '~/vault/Errors.md';
 const DEAD_PID = '999999';
+const SEVEN_HOURS_MS = 7 * 60 * 60 * 1000;
+// run.sh gives a stopped run five seconds to exit before it carries on.
+const STOP_TEST_TIMEOUT_MS = 15000;
 
 let sandbox;
+
+// Empty once the process is gone; starts with Z while a stopped child waits to
+// be reaped, which the test's own event loop cannot do during a spawnSync.
+const processState = (pid) =>
+  spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], {
+    encoding: 'utf8',
+  }).stdout.trim();
 
 afterEach(() => {
   removeSandbox(sandbox);
@@ -149,6 +161,22 @@ describe('run.sh self-change guard', () => {
     expect(result.status).toBe(1);
     expect(readWorkspaceFile('CLAUDE.md')).toBe('the rules\n');
     expect(errorTable()).toContain(SELF_CHANGE_ROW);
+  });
+
+  it('aborts without starting claude when git never answers', () => {
+    setUpCheckout();
+    const hangingGit = join(sandbox.bin, 'git');
+    writeFileSync(hangingGit, '#!/bin/bash\nexec sleep 30\n');
+    chmodSync(hangingGit, 0o755);
+
+    const result = runRunSh(sandbox, {
+      env: { AGENTS_GUARD_GIT_TIMEOUT_SECONDS: '1' },
+    });
+
+    expect(result.status).toBe(1);
+    expect(claudeRan()).toBe(false);
+    expect(errorTable()).toContain('Run aborted: git did not answer within 1s');
+    expect(existsSync(lockDir(sandbox))).toBe(false);
   });
 
   it('rolls back a commit the run made', () => {
@@ -395,6 +423,32 @@ describe('run.sh lock', () => {
       previousRun.kill();
     }
   });
+
+  it(
+    'stops a previous run that has held the lock for more than six hours and runs',
+    () => {
+      setUp();
+      const previousRun = spawn('bash', ['-c', 'sleep 30; true', 'run.sh']);
+      const pidFile = join(lockDir(sandbox), 'pid');
+      const sevenHoursAgo = new Date(Date.now() - SEVEN_HOURS_MS);
+      mkdirSync(lockDir(sandbox));
+      writeFileSync(pidFile, String(previousRun.pid));
+      utimesSync(pidFile, sevenHoursAgo, sevenHoursAgo);
+
+      try {
+        const result = runRunSh(sandbox);
+
+        expect(result.status).toBe(0);
+        expect(claudeRan()).toBe(true);
+        expect(errorTable()).toContain('Stopped a previous run');
+        expect(processState(previousRun.pid)).toMatch(/^(Z.*)?$/);
+        expect(existsSync(lockDir(sandbox))).toBe(false);
+      } finally {
+        previousRun.kill();
+      }
+    },
+    STOP_TEST_TIMEOUT_MS,
+  );
 });
 
 describe('run.sh usage-meter skip', () => {

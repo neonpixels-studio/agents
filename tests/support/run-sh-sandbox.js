@@ -131,6 +131,7 @@ export function runRunSh(sandbox, stub = {}, path = undefined) {
       STUB_STDERR: stub.stderr ?? '',
       STUB_EXIT: String(stub.exitCode ?? 0),
       STUB_SCRIPT: stub.script ?? '',
+      ...stub.env,
     },
   });
 }
