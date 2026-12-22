@@ -35,6 +35,7 @@ export function validateConfig(config) {
     ...validateImprovementDigests(config.improvementDigests),
     ...validatePackageReleases(config.packageReleases, config.sharedPackages),
     ...validateAutoMerge(config.autoMerge, config.sharedPackages, knownRepos),
+    ...validateNeedsEyes(config.needsEyes, knownRepos),
     ...validateSentry(config.sentry, knownRepos),
     ...validateSiteScans(config.siteScans, knownRepos),
   ];
@@ -205,6 +206,14 @@ function validatePackageReleases(packageReleases, sharedPackages) {
   }
 
   return [];
+}
+
+function validateNeedsEyes(needsEyes, knownRepos) {
+  if (!isObject(needsEyes) || !Array.isArray(needsEyes.repos)) {
+    return ['needsEyes.repos must be an array'];
+  }
+
+  return unknownRepoErrors(needsEyes.repos, knownRepos, 'needsEyes.repos');
 }
 
 function validateAutoMerge(autoMerge, sharedPackages, knownRepos) {

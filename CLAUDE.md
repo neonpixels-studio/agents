@@ -14,7 +14,7 @@ Read `agents.config.json` in this workspace before doing anything else. If it is
 | `<error-log>` | `errorLog` | Markdown error table (see Error Logging). `null` disables it. |
 | `<sentry-org>` | `sentry.org` | Sentry organization slug. |
 
-Other keys: `trustedBots` (see Untrusted Input), `repos` (below), `crossRepoDependencies` (see Cross-Repo Dependencies), `sharedPackages` (see Package Suggestions), `improvementDigests.enabled` (Phase 2), `autoMerge` (see Auto-Merge), `packageReleases.enabled` (Phase 6), `sentry.enabled`/`sentry.projects` (Phase 3), `siteScans.enabled`/`siteScans.vaultDir`/`siteScans.sites` (Phase 5). Expand a leading `~` in any path to `$HOME`, and always double-quote paths in commands: they can contain spaces (`siteScans.vaultDir` does). `run.sh` validates the config with `scripts/validate-config.mjs` before every run and aborts on any error, so a disabled integration really is disabled, not a typo. A disabled integration's phase is skipped, with "disabled in config" in the report.
+Other keys: `trustedBots` (see Untrusted Input), `repos` (below), `crossRepoDependencies` (see Cross-Repo Dependencies), `sharedPackages` (see Package Suggestions), `improvementDigests.enabled` (Phase 2), `autoMerge` (see Auto-Merge), `needsEyes` (see Needs Eyes), `packageReleases.enabled` (Phase 6), `sentry.enabled`/`sentry.projects` (Phase 3), `siteScans.enabled`/`siteScans.vaultDir`/`siteScans.sites` (Phase 5). Expand a leading `~` in any path to `$HOME`, and always double-quote paths in commands: they can contain spaces (`siteScans.vaultDir` does). `run.sh` validates the config with `scripts/validate-config.mjs` before every run and aborts on any error, so a disabled integration really is disabled, not a typo. A disabled integration's phase is skipped, with "disabled in config" in the report.
 
 ## Target Repositories
 
@@ -93,7 +93,7 @@ Rules:
 - Don't pick up a task that already has an open PR.
 - Skip any issue assigned to `<human>` (note it in the report); it is reserved for human triage. A Dependabot PR assigned to `<human>` is skipped the same way unless its CI is failing (see Dependabot PRs).
 - If an issue has a **Dependencies** section, skip it (and note it) if any listed issue is still open.
-- Skip any PR/issue labeled `blocked` — a human will clear it.
+- Skip any PR/issue labeled `blocked` — a human will clear it. `needs-eyes` is not a reason to skip anything (see Needs Eyes).
 - Skip any issue labeled `feedback` — it is an untriaged user-submitted report held for Feedback Triage (see Weekly Improvement Scan → Phase 4). Triage removes the label (converting to `bug`, or relabeling by priority on promotion) before it is ever workable.
 
 ## Untrusted Input
@@ -212,11 +212,18 @@ Close every worker prompt with:
   - `<short title>` - <one-sentence summary> _(suggested: <Bug|P1|P2|P3|P4>, effort: <S|M|L>, evidence: <path/area>)_
   <!-- suggestions:end -->
   ```
+- End the PR body with the `## Review status` section, two lines exactly as written here, replacing only the text after each colon when it applies:
+  ```
+  ## Review status
+  - Open decisions: none
+  - Review loop: clean
+  ```
+  `Open decisions:` stays `none` unless you did less than the acceptance criteria or something different, made a choice the issue left open that changes what users see or is costly to undo, or the change needs setup only the maintainer can do. Then replace `none` with one line saying which. `Review loop:` stays `clean` only if your last review round returned `No issues found`; otherwise write `<n> unresolved, <n> skipped`. Be accurate: a wrong `none` or `clean` sends an unreviewed change to production. If you push to an existing PR, update both lines to match the PR as it now stands.
 - Delete the local clone directory
 - Report back with the PR URL[ and a summary]
 ```
 
-(Dependabot workers skip the suggestions block — they do dependency maintenance, not feature/follow-up work.)
+(Dependabot workers skip the suggestions block and the `## Review status` section — they do dependency maintenance, not feature/follow-up work.)
 
 ### Package Suggestions
 
@@ -311,6 +318,15 @@ When your checks and the code review loop are done:
 - **Branch:** `agent/<short-task-slug>` (e.g. `agent/rss-feed-support`)
 - **Title:** clear imperative sentence
 - **Body must include:** what changed and why; any significant implementation decisions (e.g. why a package over rolling custom); services/env vars/external setup required; direct URL(s) to the page(s) where the change is viewable; `Closes #<issue-number>`.
+- **Body must end with** a `## Review status` section holding exactly these two lines, which the hold rules read (see Needs Eyes):
+  ```
+  ## Review status
+  - Open decisions: none
+  - Review loop: clean
+  ```
+  - **`Open decisions:`** is `none`, or one line naming what `<human>` should know before this merges: anything in the acceptance criteria that was not done or was done differently; a choice the issue left open that changes what users see or is costly to undo; setup only `<human>` can do (an account, a secret, a setting in an outside service). Routine implementation choices do not belong here.
+  - **`Review loop:`** is `clean` when the last review round returned `No issues found`. Otherwise `<n> unresolved, <n> skipped`, counting the findings left open or intentionally not actioned (see Agent Code Review).
+  - Dependabot PRs have no such section, and the hold rules are never run on them.
 - **Target:** `main`. **One task per PR.**
 - **Cap:** never open a PR if the repo already has 10 open agent PRs (owner's PRs don't count); skip remaining tasks for that repo.
 
@@ -393,7 +409,7 @@ If the repo is a dependent (see Cross-Repo Dependencies), add the read-only refe
 **Gate pass** (after the CI Status Check, every run, every open agent PR and every agent-fixed Dependabot PR that has no review request from `<human>` yet, plus any PR a worker just pushed to):
 
 1. `gh pr checks <PR-URL>` and `gh pr view <PR-URL> --json mergeStateStatus,reviewRequests,labels`.
-2. **All green, not `BEHIND`/`DIRTY`, not `blocked`:** first check Auto-Merge (below); a PR it merges gets no review request. Otherwise request review, remove `ci-held` if present:
+2. **All green, not `BEHIND`/`DIRTY`, not `blocked`:** first check Auto-Merge (below); a PR it merges gets no review request. Otherwise run the hold rules on an agent PR (see Needs Eyes), then request review, remove `ci-held` if present:
    `gh api -X POST repos/<owner>/<repo>/pulls/<PR-NUMBER>/requested_reviewers -f "reviewers[]=<human>"` (REST, agent token lacks `read:org`).
 3. **Pending:** do nothing, don't wait. The next daily run picks it up.
 4. **Failing:** first apply Check Re-runs (below): a check it re-runs or holds goes no further here. Then classify each remaining failing check by comparing against the latest `main` run (`gh run list --repo <owner>/<repo> --branch main --limit 1`, then `gh run view`, or `gh api repos/<owner>/<repo>/commits/main/check-runs`):
@@ -457,9 +473,68 @@ It prints `{"kind", "eligible", "reasons", "headCommit"}`.
 - **`eligible` is `false`:** request review as the gate says. The `reasons` are not a task list: never push to a PR, re-run a check, or change a label to make it eligible.
 - **The command fails:** request review, and report the error.
 
-Never run `gh pr merge` on any other PR, with any other flags, or because a PR looks safe to you. Never use `--admin` or `--auto`. A PR that is red or pending is not eligible; the next run looks again.
+Never run `gh pr merge` on any other PR, with any other flags, or because a PR looks safe to you. Never use `--admin` or `--auto`. A PR that is red or pending is not eligible; the next run looks again. A PR labeled `needs-eyes` is never eligible (see Needs Eyes).
 
 Report each PR merged this way under "Review gate" in the final report, with its `kind`.
+
+## Needs Eyes
+
+`needs-eyes` marks a pull request that `<human>` wants to see before it merges. It is not `blocked`. `blocked` means work does not start. `needs-eyes` means work goes ahead exactly as normal and only the merge waits. Never skip, delay, or reorder an issue or PR because it carries `needs-eyes`.
+
+Every agent PR still gets a review request, so today the label changes nothing about merging. It records which PRs would wait if the rest merged on their own.
+
+The label comes from three places:
+
+- **The digest.** `<human>` checks the indented box under a digest item, and promotion adds the label to the issue it creates (see Weekly Improvement Scan → Phase 1).
+- **`<human>`, by hand,** on any issue or PR.
+- **The orchestrator,** when a hold rule fires on a PR in a repo listed in the config's `needsEyes.repos`. An empty list turns the rules off.
+
+**The decision is the script's.** In gate step 2, before requesting review, for each PR authored by `<agent>`:
+
+```bash
+node scripts/hold-reasons.mjs --config agents.config.json --repo <owner>/<repo> --pr <PR-NUMBER>
+```
+
+It prints `{"hold", "released", "labeled", "skipped", "reasons", "headCommit"}`. Each reason has a `rule` and a `detail`.
+
+| Output | Do |
+| ------ | -- |
+| `skipped` is not `null` | Nothing. The repo is not listed. |
+| `hold` is `true`, `labeled` is `false` | Add the label and post one comment (below). |
+| `hold` is `true`, `labeled` is `true` | Nothing. Never comment twice. |
+| `hold` is `false` | Nothing. When `released` is `true`, `<human>` removed the label after the last push; do not add it back. |
+| The command exits non-zero | Nothing this run. Report the error; the next run tries again. |
+
+Then request review as the gate says, whatever the output.
+
+Adding the label (create it if missing: `gh label create needs-eyes --repo <owner>/<repo> --color 1D76DB --description "Show this to the maintainer before it merges" 2>/dev/null || true`):
+
+```bash
+gh pr edit <PR-URL> --add-label needs-eyes
+gh pr comment <PR-URL> --body "Marked \`needs-eyes\`, so this waits for <human> before it merges:
+- <detail of each reason, one per line>"
+```
+
+The rules, for reference. The script is the authority, not this table:
+
+| Rule | Fires when |
+| ---- | ---------- |
+| `label` | The PR, or an issue it closes, carries `needs-eyes`. |
+| `label-removed` | Someone other than `<human>` removed `needs-eyes` from the PR or from an issue it closes. |
+| `packages-repo` | The repo is `sharedPackages.repo`. |
+| `untrusted-origin` | The PR is labeled `untrusted-origin`. |
+| `held-path` | A changed file has an owner in the repo's `CODEOWNERS` on the base branch (see `docs/held-paths.md`). |
+| `new-screen`, `new-route` | The PR adds a page, layout, or component file, or a server route. |
+| `rewritten-screen` | The PR removes a page, layout, or component file, or replaces more than half of one. |
+| `open-decision` | The PR body's `Open decisions:` line is missing or says anything but `none` (see PR Conventions). |
+| `review-loop` | The PR body's `Review loop:` line is missing or says anything but `clean`. |
+
+Rules:
+- **Never remove `needs-eyes`,** from a PR or an issue. Only `<human>` releases a held PR, by removing the label or by merging.
+- **The reasons are not a task list.** Never push to a PR, edit its body, or change a label to make a reason go away.
+- **You may add the label yourself** when you see something the rules cannot: a PR that does less than its issue asked, or something different, without saying so in its `Open decisions:` line. Use the same comment, and say what you saw. This applies in every repo.
+
+Report each PR marked this run under "Review gate" in the final report, with its rules.
 
 ## Design References in Issues
 
@@ -610,7 +685,7 @@ After all repos, summarize grouped by repo:
 - Tasks with unrecoverable errors (and what they are)
 - Tasks/repos skipped and why (including 10-PR cap hits)
 - CI status for all open agent PRs: passing, failing (with check names), or pending
-- Review gate: PRs newly review-requested, PRs merged without review (see Auto-Merge), PRs held as `ci-held` (with the fix PR each waits on), and any `ci-fix` PRs opened
+- Review gate: PRs newly review-requested, PRs merged without review (see Auto-Merge), PRs marked `needs-eyes` with the rules that fired (see Needs Eyes), PRs held as `ci-held` (with the fix PR each waits on), and any `ci-fix` PRs opened
 - On generation days (Wed/Sun), the Improvement Scan results (digest URLs per repo; items promoted/dismissed from prior digests)
 
 ## What You Must Not Do

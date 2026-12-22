@@ -2,7 +2,7 @@
 
 A **held path** is a file or directory where a change waits for `<human>`'s review even when everything else about the pull request is fine. This file says where the list lives, what belongs on it, and how it is enforced.
 
-Nothing in the orchestrator acts on held paths yet. `scripts/held-paths.mjs` is the piece the hold rules will call.
+A change to a held path is one of the hold rules in `scripts/hold-reasons.mjs` (see Needs Eyes in CLAUDE.md), which calls `scripts/held-paths.mjs`.
 
 ## One list, kept in the target repository
 

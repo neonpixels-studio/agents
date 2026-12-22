@@ -125,6 +125,21 @@ describe('validateConfig', () => {
       'autoMerge.repos must not include the shared packages repo',
     ],
     [
+      'needs-eyes settings missing',
+      (config) => delete config.needsEyes,
+      'needsEyes.repos must be an array',
+    ],
+    [
+      'needs-eyes repos that is not a list',
+      (config) => (config.needsEyes.repos = 'basin'),
+      'needsEyes.repos must be an array',
+    ],
+    [
+      'needs-eyes for an unknown repo',
+      (config) => (config.needsEyes.repos = ['nowhere']),
+      'needsEyes.repos references unknown repo: nowhere',
+    ],
+    [
       'Sentry enabled without an org',
       (config) => (config.sentry.org = ''),
       'sentry.org is required',

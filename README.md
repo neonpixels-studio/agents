@@ -104,6 +104,7 @@ Most of the interesting decisions are in comments and rationale lines in `CLAUDE
    | `improvementDigests` | `enabled`. Set to `false` to stop generating new improvement digests; intake, promotion of an already-open digest, and feedback triage keep running. |
    | `packageReleases` | `enabled`. When `true` (and `sharedPackages` is set), a new published version of a shared package is checked against each consuming repo, and anything the repo could adopt is recorded as a held suggestion for the next digest. Version bumps stay with Dependabot. |
    | `autoMerge` | `dependabot` and `ciFix` flags, and the `repos` they apply to. All off by default. When on, an eligible PR in a listed repo is merged without review (see Auto-Merge in `CLAUDE.md`). The shared packages repo cannot be listed. |
+   | `needsEyes` | `repos`: where the orchestrator marks agent PRs `needs-eyes` when a hold rule fires (see Needs Eyes in `CLAUDE.md`). It only labels and comments. An empty list turns the rules off; a label you add by hand or through a digest still counts. |
    | `sentry` | `enabled`, the org slug, and a repo-to-project map. |
    | `siteScans` | `enabled`, the directory holding `<domain> - WCAG.md` / `<domain> - SEO.md` scan files, and a repo-to-domain map. |
 
@@ -140,6 +141,7 @@ The program is markdown, so the tests guard what a markdown linter can't:
 - **Config.** `scripts/validate-config.mjs` checks `agents.config.json`: real GitHub URLs, no repo both active and disabled, booleans where switches belong, Sentry and site-scan maps only reference known repos. `run.sh` runs the same validator before every run.
 - **`run.sh`.** Runs in a sandbox with stubbed `claude` and `direnv` to check the tool and config guards, the error table (including the `^errorTable` anchor), lock handling, the usage-meter skip (fresh, stale, missing, and malformed readings), and detection of failures that exit quietly.
 - **Held paths.** `scripts/held-paths.mjs` is tested against the `CODEOWNERS` pattern rules GitHub documents: anchoring, directories, `*` and `**`, last match wins, and a line with no owner. Patterns GitHub does not support are reported, not guessed at.
+- **Hold rules.** `scripts/hold-reasons.mjs` has a test per rule (held path, new screen or route, rewritten screen, untrusted origin, declared open decision, review loop, packages repo, the label and who removed it), and its GitHub reads run against a stand-in for `gh`.
 - **`scripts/trim-logs.mjs` and the launchd template.**
 
 ```bash
