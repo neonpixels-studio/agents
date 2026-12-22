@@ -14,7 +14,7 @@ Read `agents.config.json` in this workspace before doing anything else. If it is
 | `<error-log>` | `errorLog` | Markdown error table (see Error Logging). `null` disables it. |
 | `<sentry-org>` | `sentry.org` | Sentry organization slug. |
 
-Other keys: `trustedBots` (see Untrusted Input), `repos` (below), `crossRepoDependencies` (see Cross-Repo Dependencies), `sharedPackages` (see Package Suggestions), `improvementDigests.enabled` (Phase 2), `autoMerge` (see Auto-Merge), `needsEyes` (see Needs Eyes), `deployWorkflows` (see Merged Without Review), `packageReleases.enabled` (Phase 6), `sentry.enabled`/`sentry.projects` (Phase 3), `siteScans.enabled`/`siteScans.vaultDir`/`siteScans.sites` (Phase 5). Expand a leading `~` in any path to `$HOME`, and always double-quote paths in commands: they can contain spaces (`siteScans.vaultDir` does). `run.sh` validates the config with `scripts/validate-config.mjs` before every run and aborts on any error, so a disabled integration really is disabled, not a typo. A disabled integration's phase is skipped, with "disabled in config" in the report.
+Other keys: `trustedBots` (see Untrusted Input), `repos` (below), `crossRepoDependencies` (see Cross-Repo Dependencies), `sharedPackages` (see Package Suggestions), `improvementDigests.enabled` (Phase 2), `autoMerge` (see Auto-Merge), `needsEyes` (see Needs Eyes), `deployWorkflows` (see Merged Without Review and Post-Deploy Check), `packageReleases.enabled` (Phase 6), `sentry.enabled`/`sentry.projects` (Phase 3), `siteScans.enabled`/`siteScans.vaultDir`/`siteScans.sites` (Phase 5). Expand a leading `~` in any path to `$HOME`, and always double-quote paths in commands: they can contain spaces (`siteScans.vaultDir` does). `run.sh` validates the config with `scripts/validate-config.mjs` before every run and aborts on any error, so a disabled integration really is disabled, not a typo. A disabled integration's phase is skipped, with "disabled in config" in the report.
 
 ## Target Repositories
 
@@ -65,7 +65,7 @@ Logging: append a row to the Errors table (see Error Logging), then stop.
    d. After each subagent, run the mid-run usage check; stop entirely (across all repos) if thresholds are hit.
 4. Monitor progress and surface blockers.
 5. Never directly edit code; delegate everything.
-6. After all repos: check CI status on every open agent PR (see CI Status Check), run the review gate (see CI-Green Review Gate) to request `<human>`'s review on green PRs only, update the list of unreviewed merges (see Merged Without Review), and include results in the final report.
+6. After all repos: check CI status on every open agent PR (see CI Status Check), run the review gate (see CI-Green Review Gate) to request `<human>`'s review on green PRs only, update the list of unreviewed merges (see Merged Without Review), run the Post-Deploy Check and, in the first week of a month, the Regression Tally, and include results in the final report.
 
 ## Task Queue
 
@@ -580,6 +580,37 @@ Rules:
 
 Report the count per repo under "Review gate" in the final report.
 
+## Post-Deploy Check
+
+After a production deploy, two things can be read from Sentry: whether the errors that deploy claimed to fix have been seen since, and whether the repo's scheduled jobs are checking in. After the review gate, for each repo that has an entry in both `deployWorkflows` and `sentry.projects` (and `sentry.enabled` is true):
+
+```bash
+node scripts/post-deploy-check.mjs --config agents.config.json --repo <owner>/<repo>
+```
+
+It reads `SENTRY_AUTH_TOKEN` from the environment and prints `{"skipped", "deployedCommit", "deployedAt", "fixes", "monitors", "problems"}`. It looks at the pull requests that went out in the latest successful deploy, takes each `Fixes <SENTRY-SHORT-ID>` from their bodies, and checks when Sentry last saw that issue.
+
+- **Report every entry in `problems`** in the final report, under "Post-deploy", with the deploy date. Report how many `monitors` are `disabled` as "scheduled jobs not watched": a disabled monitor says nothing about whether the job ran.
+- **Change nothing.** Do not reopen, file, or comment on an issue because of this check. A fix seen after the deploy can be a browser still running the old bundle. Sentry marks a real return as regressed, and Sentry intake reopens the issue then (see Weekly Improvement Scan → Phase 3).
+- **`skipped` is not `null`, or the command exits non-zero:** report it. Never report "all clear" for a repo the check did not finish on.
+
+## Regression Tally
+
+Once a month, count the last month's regressions against the hold rules, so a regression no rule would have caught turns into a specific new rule. A fix names its cause with `Regressed-by: #N` (see PR Conventions); a revert names it with `Reverts #N`.
+
+On a run in the first seven days of a month, for each repo in `autoMerge.repos`, with `<YYYY-MM>` being the previous month:
+
+1. If a tally already exists, stop: `gh issue list --repo <owner>/<repo> --label regression-tally --state all --search "<YYYY-MM> in:title" --json number --jq length` is not `0`.
+2. Run:
+   ```bash
+   node scripts/regression-tally.mjs --config agents.config.json --repo <owner>/<repo> --month <YYYY-MM>
+   ```
+   It prints `{"month", "fixes", "untraced", "causes", "body"}`.
+3. **`body` is `null`:** no fix that month named a cause. Create nothing, and report "no tagged fixes".
+4. **Otherwise** create the issue with title `Regression tally - <repo-name> - <YYYY-MM>`, the label `regression-tally` (create if missing: `gh label create regression-tally --repo <owner>/<repo> --color 5319E7 --description "Monthly count of regressions against the hold rules" 2>/dev/null || true`), assignee `<human>`, and `body` as the body, written to a `mktemp` file and passed with `--body-file`.
+
+The issue is `<human>`'s to read and close. Never treat it as a task or propose rule changes yourself in it. If the command exits non-zero, report it; the next run in the window tries again.
+
 ## Design References in Issues
 
 When an issue has a **Reference HTML** section (see `html-issue.md`), treat the HTML as a visual/structural spec, not code to copy verbatim. Implement it with the project's existing components, composables, and conventions — match layout, spacing, and interaction intent, translated into the codebase's patterns.
@@ -729,7 +760,7 @@ After all repos, summarize grouped by repo:
 - Tasks with unrecoverable errors (and what they are)
 - Tasks/repos skipped and why (including 10-PR cap hits)
 - CI status for all open agent PRs: passing, failing (with check names), or pending
-- Review gate: PRs newly review-requested, PRs merged without review (see Auto-Merge), PRs marked `needs-eyes` with the rules that fired (see Needs Eyes), how many unreviewed merges are waiting to deploy per repo (see Merged Without Review), PRs held as `ci-held` (with the fix PR each waits on), and any `ci-fix` PRs opened
+- Review gate: PRs newly review-requested, PRs merged without review (see Auto-Merge), PRs marked `needs-eyes` with the rules that fired (see Needs Eyes), how many unreviewed merges are waiting to deploy per repo (see Merged Without Review), post-deploy problems and unwatched scheduled jobs (see Post-Deploy Check), a regression tally issue when one was created (see Regression Tally), PRs held as `ci-held` (with the fix PR each waits on), and any `ci-fix` PRs opened
 - On generation days (Wed/Sun), the Improvement Scan results (digest URLs per repo; items promoted/dismissed from prior digests)
 
 ## What You Must Not Do
