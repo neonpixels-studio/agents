@@ -68,5 +68,8 @@
   },
   "needsEyes": {
     "repos": ["basin"]
+  },
+  "deployWorkflows": {
+    "basin": "weekly-production-deploy.yml"
   }
 }

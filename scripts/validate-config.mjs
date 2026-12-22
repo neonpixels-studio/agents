@@ -10,6 +10,7 @@ import { pathToFileURL } from 'node:url';
 const GITHUB_REPO_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/;
 const BOT_LOGIN = /^[\w-]+\[bot\]$/;
 const DOMAIN = /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i;
+const WORKFLOW_FILE = /^[\w.-]+\.ya?ml$/;
 const NPM_SCOPE = /^@[a-z0-9][a-z0-9._-]*$/;
 
 const isNonEmptyString = (value) =>
@@ -36,6 +37,7 @@ export function validateConfig(config) {
     ...validatePackageReleases(config.packageReleases, config.sharedPackages),
     ...validateAutoMerge(config, knownRepos),
     ...validateNeedsEyes(config.needsEyes, knownRepos),
+    ...validateDeployWorkflows(config.deployWorkflows, knownRepos),
     ...validateSentry(config.sentry, knownRepos),
     ...validateSiteScans(config.siteScans, knownRepos),
   ];
@@ -206,6 +208,15 @@ function validatePackageReleases(packageReleases, sharedPackages) {
   }
 
   return [];
+}
+
+function validateDeployWorkflows(deployWorkflows, knownRepos) {
+  return validateRepoMap(
+    deployWorkflows,
+    knownRepos,
+    'deployWorkflows',
+    (value) => isNonEmptyString(value) && WORKFLOW_FILE.test(value),
+  );
 }
 
 function validateNeedsEyes(needsEyes, knownRepos) {
