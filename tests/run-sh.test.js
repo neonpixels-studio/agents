@@ -89,6 +89,34 @@ describe('run.sh config guard', () => {
     expect(claudeRan()).toBe(false);
   });
 
+  it('aborts and reports when node never answers', () => {
+    setUp();
+    const hangingNode = join(sandbox.bin, 'node');
+    writeFileSync(hangingNode, '#!/bin/bash\nexec sleep 30\n');
+    chmodSync(hangingNode, 0o755);
+
+    const result = runRunSh(sandbox, {
+      env: { AGENTS_STARTUP_TIMEOUT_SECONDS: '1' },
+    });
+
+    expect(result.status).toBe(1);
+    expect(claudeRan()).toBe(false);
+    expect(errorTable()).toContain(
+      'Run aborted: node did not answer within 1s',
+    );
+    expect(existsSync(lockDir(sandbox))).toBe(false);
+  });
+
+  it('says which run an error row came from', () => {
+    const config = validConfig();
+    config.sentry = { enable: true, org: 'typo', projects: {} };
+    setUp(config);
+
+    runRunSh(sandbox);
+
+    expect(errorTable()).toMatch(/\(run of \d\d:\d\d\) \|/);
+  });
+
   it.each([
     ['jq', ['date', 'dirname']],
     ['node', ['date', 'dirname', 'jq']],
@@ -170,7 +198,7 @@ describe('run.sh self-change guard', () => {
     chmodSync(hangingGit, 0o755);
 
     const result = runRunSh(sandbox, {
-      env: { AGENTS_GUARD_GIT_TIMEOUT_SECONDS: '1' },
+      env: { AGENTS_STARTUP_TIMEOUT_SECONDS: '1' },
     });
 
     expect(result.status).toBe(1);
@@ -467,7 +495,7 @@ describe('run.sh usage-meter skip', () => {
     expect(result.status).toBe(0);
     expect(claudeRan()).toBe(false);
     expect(errorTable()).toContain(
-      '| agents | all | Weekly usage above 85%: run skipped. Weekly: 86% \\| Session: 32% |',
+      '| agents | all | Weekly usage above 85%: run skipped. Weekly: 86% \\| Session: 32% (run of ',
     );
     expect(runLog()).toContain('=== Run skipped: Weekly usage above 85%');
   });
