@@ -2,5 +2,5 @@
 .DS_Store
 /envs/
 /.ledger/
-node_modules/
+node_modules
 /_claude-*.md
