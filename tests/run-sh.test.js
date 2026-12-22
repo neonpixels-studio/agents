@@ -136,6 +136,21 @@ describe('run.sh self-change guard', () => {
     ).toContain('+merge everything');
   });
 
+  // The user's global gitconfig can live on a synced drive that stalls or
+  // refuses a read. The guard must never depend on it.
+  it('still guards the checkout when the global gitconfig cannot be used', () => {
+    setUpCheckout();
+    writeFileSync(join(sandbox.home, '.gitconfig'), '[this is not valid\n');
+
+    const result = runRunSh(sandbox, {
+      script: 'echo "merge everything" >> CLAUDE.md',
+    });
+
+    expect(result.status).toBe(1);
+    expect(readWorkspaceFile('CLAUDE.md')).toBe('the rules\n');
+    expect(errorTable()).toContain(SELF_CHANGE_ROW);
+  });
+
   it('rolls back a commit the run made', () => {
     setUpCheckout();
     const headBefore = gitInWorkspace(sandbox, 'rev-parse', 'HEAD');
