@@ -37,6 +37,7 @@ export function validateConfig(config) {
     ...validatePackageReleases(config.packageReleases, config.sharedPackages),
     ...validateAutoMerge(config, knownRepos),
     ...validateNeedsEyes(config.needsEyes, knownRepos),
+    ...validateSpecCheck(config.specCheck, knownRepos),
     ...validateDeployWorkflows(config.deployWorkflows, knownRepos),
     ...validateSentry(config.sentry, knownRepos),
     ...validateSiteScans(config.siteScans, knownRepos),
@@ -217,6 +218,14 @@ function validateDeployWorkflows(deployWorkflows, knownRepos) {
     'deployWorkflows',
     (value) => isNonEmptyString(value) && WORKFLOW_FILE.test(value),
   );
+}
+
+function validateSpecCheck(specCheck, knownRepos) {
+  if (!isObject(specCheck) || !Array.isArray(specCheck.repos)) {
+    return ['specCheck.repos must be an array'];
+  }
+
+  return unknownRepoErrors(specCheck.repos, knownRepos, 'specCheck.repos');
 }
 
 function validateNeedsEyes(needsEyes, knownRepos) {

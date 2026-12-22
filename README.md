@@ -107,12 +107,13 @@ Most of the interesting decisions are in comments and rationale lines in `CLAUDE
    | `autoMerge` | `dependabot`, `ciFix`, and `agentPrs` flags, and the `repos` they apply to. All off by default. `agentPrs` also needs each of those repos in `needsEyes.repos`. When on, an eligible PR in a listed repo is merged without review (see Auto-Merge in `CLAUDE.md`). The shared packages repo cannot be listed. |
    | `needsEyes` | `repos`: where the orchestrator marks agent PRs `needs-eyes` when a hold rule fires (see Needs Eyes in `CLAUDE.md`). It only labels and comments. An empty list turns the rules off; a label you add by hand or through a digest still counts. |
    | `deployWorkflows` | Repo name to the file name of its production deploy workflow, for example `weekly-production-deploy.yml`. For a listed repo that also has auto-merge on, the orchestrator keeps one issue listing what merged without review since that workflow last succeeded, each with a revert command (see Merged Without Review in `CLAUDE.md`). `{}` turns it off. |
+   | `specCheck` | `repos`: where an agent PR that would merge on its own is first checked by a separate verifier, which gets the issue's acceptance criteria and a running app but never the diff (see Spec Check in `CLAUDE.md`). Only has an effect where `autoMerge.agentPrs` applies. `[]` turns it off. |
    | `sentry` | `enabled`, the org slug, and a repo-to-project map. |
    | `siteScans` | `enabled`, the directory holding `<domain> - WCAG.md` / `<domain> - SEO.md` scan files, and a repo-to-domain map. |
 
 2. Run `npm install`. It installs the test tooling and the pre-commit hook, and from then on every commit in this directory runs lint and tests. That needs `jq` and `node` on the PATH; `shellcheck` and `gitleaks` are optional locally (skipped with a notice, enforced in CI). After a pull that changes `package.json` or the lockfile, the post-merge hook only reminds you to run `npm ci`; it never installs on its own.
 3. Copy `.envrc.sample` to `.envrc`, fill it in (`claude setup-token` for the OAuth token), and run `direnv allow`.
-4. For each repo with e2e tests, put its dotenvx decryption keys in `envs/<repo-name>.keys` (gitignored).
+4. For each repo with e2e tests, put its dotenvx decryption keys in `envs/<repo-name>.keys` (gitignored). If the spec check should reach deploy previews that sit behind a team login, also save a Playwright `storageState` file for a preview-only account as `envs/netlify-preview.session.json`. Use an account that can only view previews, never one that can deploy; the session expires and has to be renewed by signing in again.
 5. Install the schedule:
 
    ```bash

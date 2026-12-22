@@ -12,6 +12,7 @@ const AGENT = readConfig().identities.agent;
 
 const configWith = (autoMerge = {}) => ({
   ...readConfig(),
+  specCheck: { repos: [] },
   autoMerge: { dependabot: true, ciFix: true, repos: [REPO], ...autoMerge },
 });
 
@@ -479,6 +480,66 @@ describe('autoMergeDecision for agent pull requests', () => {
   });
 });
 
+describe('autoMergeDecision with the spec check on', () => {
+  const checkedConfig = { ...agentConfig(), specCheck: { repos: [REPO] } };
+  const passed = (overrides = {}) => ({
+    headCommit: HEAD,
+    verdict: 'pass',
+    criteria: [],
+    ...overrides,
+  });
+  const decideChecked = (specCheck, pullRequest = agentPullRequest()) =>
+    autoMergeDecision(pullRequest, {
+      config: checkedConfig,
+      repo: REPO,
+      holdDecision: notHeld(),
+      specCheck,
+    });
+
+  it.each(['pass', 'no-criteria'])('lets a %s verdict merge', (verdict) => {
+    expect(decideChecked(passed({ verdict })).eligible).toBe(true);
+  });
+
+  it.each([
+    ['no verdict was given', null, 'the spec check has not been run'],
+    [
+      'the verdict is for an earlier commit',
+      passed({ headCommit: 'f'.repeat(40) }),
+      'the spec check judged a different commit',
+    ],
+    [
+      'a criterion failed',
+      passed({ verdict: 'fail' }),
+      'the spec check did not pass: fail',
+    ],
+    [
+      'the verifier could not run',
+      passed({ verdict: 'error' }),
+      'the spec check did not pass: error',
+    ],
+    [
+      'the verdict is missing',
+      passed({ verdict: undefined }),
+      'the spec check did not pass: no verdict',
+    ],
+  ])('holds when %s', (_case, specCheck, reason) => {
+    expect(decideChecked(specCheck).reasons).toEqual([reason]);
+  });
+
+  it('is not asked for in a repo that is not listed', () => {
+    expect(decideAgent().eligible).toBe(true);
+  });
+
+  it('is not asked for on a Dependabot bump or a lockfile-only fix', () => {
+    const context = { config: checkedConfig, repo: REPO };
+
+    expect(autoMergeDecision(dependabotPullRequest(), context).eligible).toBe(
+      true,
+    );
+    expect(autoMergeDecision(ciFixPullRequest(), context).eligible).toBe(true);
+  });
+});
+
 describe('autoMergeDecision for a ci-fix that changes code', () => {
   const codeFix = () =>
     agentPullRequest({
@@ -599,6 +660,38 @@ describe('auto-merge-eligibility.mjs command', () => {
     ]);
     expect(
       JSON.parse(run([...args, '--hold-decision', holdPath], input).stdout),
+    ).toMatchObject({ kind: 'agent', eligible: true });
+  });
+
+  it('reads the spec check verdict from the file it is given', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'auto-merge-'));
+    const configPath = join(directory, 'config.json');
+    const holdPath = join(directory, 'hold.json');
+    const specPath = join(directory, 'spec.json');
+    writeFileSync(
+      configPath,
+      JSON.stringify({ ...agentConfig(), specCheck: { repos: [REPO] } }),
+    );
+    writeFileSync(holdPath, JSON.stringify(notHeld()));
+    writeFileSync(
+      specPath,
+      JSON.stringify({ headCommit: HEAD, verdict: 'pass' }),
+    );
+    const args = [
+      '--config',
+      configPath,
+      '--repo',
+      REPO,
+      '--hold-decision',
+      holdPath,
+    ];
+    const input = JSON.stringify(agentPullRequest());
+
+    expect(JSON.parse(run(args, input).stdout).reasons).toEqual([
+      'the spec check has not been run',
+    ]);
+    expect(
+      JSON.parse(run([...args, '--spec-check', specPath], input).stdout),
     ).toMatchObject({ kind: 'agent', eligible: true });
   });
 
