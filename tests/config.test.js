@@ -139,6 +139,21 @@ describe('validateConfig', () => {
       'autoMerge.repos must not include the shared packages repo',
     ],
     [
+      'deploy workflows missing',
+      (config) => delete config.deployWorkflows,
+      'deployWorkflows must be an object',
+    ],
+    [
+      'a deploy workflow for an unknown repo',
+      (config) => (config.deployWorkflows.nowhere = 'deploy.yml'),
+      'deployWorkflows references unknown repo: nowhere',
+    ],
+    [
+      'a deploy workflow that is not a workflow file name',
+      (config) => (config.deployWorkflows.basin = '.github/workflows/deploy'),
+      'deployWorkflows.basin has an invalid value: .github/workflows/deploy',
+    ],
+    [
       'needs-eyes settings missing',
       (config) => delete config.needsEyes,
       'needsEyes.repos must be an array',

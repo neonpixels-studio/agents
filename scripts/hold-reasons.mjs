@@ -10,9 +10,10 @@
 // "detail"}], "headCommit"}. `hold` is true when at least one rule fired and
 // the human has not released the pull request. Exits 0 with a decision and 2
 // when GitHub could not be read, which the caller must treat as a hold.
-import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { ghCommand, jsonLines, output } from './github-cli.mjs';
 import { heldPaths } from './held-paths.mjs';
 
 export const NEEDS_EYES_LABEL = 'needs-eyes';
@@ -35,6 +36,8 @@ const NO_OPEN_DECISIONS = 'none';
 const CLEAN_REVIEW_LOOP = 'clean';
 const NOT_FOUND = /HTTP 404/;
 const RAW_CONTENT = 'Accept: application/vnd.github.raw';
+const SPOT_CHECK_ONE_IN = 10;
+const HASH_PREFIX_LENGTH = 8;
 const EXIT_DECIDED = 0;
 const EXIT_UNREADABLE = 2;
 
@@ -214,8 +217,48 @@ export function isEnabledFor(config, repoName) {
   return (config.needsEyes?.repos ?? []).includes(repoName);
 }
 
+const mergesOnItsOwn = (config, repoName) =>
+  config.autoMerge?.agentPrs === true &&
+  (config.autoMerge.repos ?? []).includes(repoName);
+
+// The same pull request always gets the same answer, so a run cannot re-roll
+// until it wins, and nothing the worker writes changes it.
+function isSpotChecked(repoName, number) {
+  const digest = createHash('sha256')
+    .update(`${repoName}#${number}`)
+    .digest('hex');
+
+  return (
+    parseInt(digest.slice(0, HASH_PREFIX_LENGTH), 16) % SPOT_CHECK_ONE_IN === 0
+  );
+}
+
+// One in ten of the pull requests that would merge on their own is held
+// anyway, so the human keeps seeing a sample of what nothing flagged.
+function spotCheckReasons(facts, { config, repoName }, otherReasons) {
+  const applies =
+    otherReasons.length === 0 &&
+    mergesOnItsOwn(config, repoName) &&
+    isSpotChecked(repoName, facts.pullRequest.number);
+
+  return applies
+    ? [
+        reason(
+          'spot-check',
+          `spot check: 1 in ${SPOT_CHECK_ONE_IN} is held at random`,
+        ),
+      ]
+    : [];
+}
+
 export function holdDecision(facts, { config, repoName }) {
-  const reasons = RULES.flatMap((rule) => rule(facts, { config, repoName }));
+  const ruleReasons = RULES.flatMap((rule) =>
+    rule(facts, { config, repoName }),
+  );
+  const reasons = [
+    ...ruleReasons,
+    ...spotCheckReasons(facts, { config, repoName }, ruleReasons),
+  ];
   const released = isReleased(facts, config.identities.human);
 
   return {
@@ -240,22 +283,6 @@ const skippedDecision = (repoName) => ({
 // Everything below talks to GitHub through `github.run(args)`, which returns
 // {ok, stdout, stderr}, so the rules above and the fetching here are tested
 // without the network.
-
-function output(github, args) {
-  const result = github.run(args);
-
-  if (!result.ok) {
-    throw new Error(`gh ${args.join(' ')} failed: ${result.stderr.trim()}`);
-  }
-
-  return result.stdout;
-}
-
-const jsonLines = (text) =>
-  text
-    .split('\n')
-    .filter(Boolean)
-    .map((line) => JSON.parse(line));
 
 const encodedPath = (path) => path.split('/').map(encodeURIComponent).join('/');
 
@@ -382,21 +409,6 @@ export function gatherFacts(github, { repo, number }) {
     closingIssues,
   };
 }
-
-const ghCommand = {
-  run(args) {
-    const result = spawnSync('gh', args, {
-      encoding: 'utf8',
-      maxBuffer: 64 * 1024 * 1024,
-    });
-
-    return {
-      ok: result.status === 0,
-      stdout: result.stdout ?? '',
-      stderr: result.stderr ?? String(result.error ?? ''),
-    };
-  },
-};
 
 function optionValue(args, name) {
   const index = args.indexOf(name);

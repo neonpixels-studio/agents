@@ -14,7 +14,7 @@ Read `agents.config.json` in this workspace before doing anything else. If it is
 | `<error-log>` | `errorLog` | Markdown error table (see Error Logging). `null` disables it. |
 | `<sentry-org>` | `sentry.org` | Sentry organization slug. |
 
-Other keys: `trustedBots` (see Untrusted Input), `repos` (below), `crossRepoDependencies` (see Cross-Repo Dependencies), `sharedPackages` (see Package Suggestions), `improvementDigests.enabled` (Phase 2), `autoMerge` (see Auto-Merge), `needsEyes` (see Needs Eyes), `packageReleases.enabled` (Phase 6), `sentry.enabled`/`sentry.projects` (Phase 3), `siteScans.enabled`/`siteScans.vaultDir`/`siteScans.sites` (Phase 5). Expand a leading `~` in any path to `$HOME`, and always double-quote paths in commands: they can contain spaces (`siteScans.vaultDir` does). `run.sh` validates the config with `scripts/validate-config.mjs` before every run and aborts on any error, so a disabled integration really is disabled, not a typo. A disabled integration's phase is skipped, with "disabled in config" in the report.
+Other keys: `trustedBots` (see Untrusted Input), `repos` (below), `crossRepoDependencies` (see Cross-Repo Dependencies), `sharedPackages` (see Package Suggestions), `improvementDigests.enabled` (Phase 2), `autoMerge` (see Auto-Merge), `needsEyes` (see Needs Eyes), `deployWorkflows` (see Merged Without Review), `packageReleases.enabled` (Phase 6), `sentry.enabled`/`sentry.projects` (Phase 3), `siteScans.enabled`/`siteScans.vaultDir`/`siteScans.sites` (Phase 5). Expand a leading `~` in any path to `$HOME`, and always double-quote paths in commands: they can contain spaces (`siteScans.vaultDir` does). `run.sh` validates the config with `scripts/validate-config.mjs` before every run and aborts on any error, so a disabled integration really is disabled, not a typo. A disabled integration's phase is skipped, with "disabled in config" in the report.
 
 ## Target Repositories
 
@@ -65,7 +65,7 @@ Logging: append a row to the Errors table (see Error Logging), then stop.
    d. After each subagent, run the mid-run usage check; stop entirely (across all repos) if thresholds are hit.
 4. Monitor progress and surface blockers.
 5. Never directly edit code; delegate everything.
-6. After all repos: check CI status on every open agent PR (see CI Status Check), run the review gate (see CI-Green Review Gate) to request `<human>`'s review on green PRs only, and include results in the final report.
+6. After all repos: check CI status on every open agent PR (see CI Status Check), run the review gate (see CI-Green Review Gate) to request `<human>`'s review on green PRs only, update the list of unreviewed merges (see Merged Without Review), and include results in the final report.
 
 ## Task Queue
 
@@ -259,6 +259,7 @@ When complete:
 - Branch naming: agent/<short-task-slug>
 - Follow .github/PULL_REQUEST_TEMPLATE.md if it exists
 - Include `Closes #<issue-number>` in the PR body
+- [If the issue is labeled `bug` or `sentry`, or this is a `ci-fix`:] find the pull request that introduced the problem and add a line `Regressed-by: #<PR-NUMBER>` to the PR body. Trace it from history: `git log -S '<the faulty code>' --oneline`, or `git blame` on the lines your fix changes; squash commit subjects end with `(#<PR-NUMBER>)`. Fetch more history first if the clone is shallow (`git fetch --unshallow`). If it was never right, or you are not sure which pull request it was, write `Regressed-by: unknown`. Never guess.
 - [If the issue is labeled `sentry`:] follow the issue's "Notes for the worker": verify against main first, close instead of fixing if already fixed or noise, and add `Fixes <SENTRY-SHORT-ID>` to the PR body. For a `csp` issue the notes also limit how the policy may change; they are not optional.
 - Do NOT request a reviewer; the orchestrator does that once CI is green
 
@@ -327,6 +328,7 @@ When your checks and the code review loop are done:
   - **`Open decisions:`** is `none`, or one line naming what `<human>` should know before this merges: anything in the acceptance criteria that was not done or was done differently; a choice the issue left open that changes what users see or is costly to undo; setup only `<human>` can do (an account, a secret, a setting in an outside service). Routine implementation choices do not belong here.
   - **`Review loop:`** is `clean` when the last review round returned `No issues found`. Otherwise `<n> unresolved, <n> skipped`, counting the findings left open or intentionally not actioned (see Agent Code Review).
   - Dependabot PRs have no such section, and the hold rules are never run on them.
+- **A PR that fixes something an earlier PR broke names it.** This covers a fix for a `bug` or `sentry` issue, a `ci-fix`, and a revert. Add a line `Regressed-by: #<PR-NUMBER>` to the body, or `Regressed-by: unknown` when the cause cannot be traced with confidence. These lines are how regressions get counted against the hold rules, so a guess is worse than `unknown`.
 - **Target:** `main`. **One task per PR.**
 - **Cap:** never open a PR if the repo already has 10 open agent PRs (owner's PRs don't count); skip remaining tasks for that repo.
 
@@ -543,6 +545,7 @@ The rules, for reference. The script is the authority, not this table:
 | `held-path` | A changed file has an owner in the repo's `CODEOWNERS` on the base branch (see `docs/held-paths.md`). |
 | `new-screen`, `new-route` | The PR adds a page, layout, or component file, or a server route. |
 | `rewritten-screen` | The PR removes a page, layout, or component file, or replaces more than half of one. |
+| `spot-check` | Nothing else fired, the repo merges agent PRs on its own (`autoMerge.agentPrs`), and the PR falls in a fixed one in ten. The answer for a given PR never changes. |
 | `open-decision` | The PR body's `Open decisions:` line is missing or says anything but `none` (see PR Conventions). |
 | `review-loop` | The PR body's `Review loop:` line is missing or says anything but `clean`. |
 
@@ -552,6 +555,30 @@ Rules:
 - **You may add the label yourself** when you see something the rules cannot: a PR that does less than its issue asked, or something different, without saying so in its `Open decisions:` line. Use the same comment, and say what you saw. This applies in every repo.
 
 Report each PR marked this run under "Review gate" in the final report, with its rules.
+
+## Merged Without Review
+
+Most apps deploy on a schedule, so a PR that merged without review sits on `main` for a while before users get it. That gap is `<human>`'s chance to look. For each repo that is in `autoMerge.repos` and has an entry in the config's `deployWorkflows` (repo name to the file name of its production deploy workflow), keep one issue listing what merged without review since the last production deploy, each with a command that reverts it.
+
+After the review gate, for each such repo:
+
+```bash
+node scripts/undeployed-merges.mjs --config agents.config.json --repo <owner>/<repo>
+```
+
+It prints `{"skipped", "deployedCommit", "deployedAt", "merges", "body"}`.
+
+- **`skipped` is not `null`, or the command exits non-zero:** change nothing, and report it.
+- **Otherwise** look for the open issue: `gh issue list --repo <owner>/<repo> --label unreviewed-merges --state open --json number,body --limit 1`.
+  - **No open issue and `merges` is empty:** nothing to do.
+  - **No open issue:** create it with title `Merged without review - <repo-name>`, the label `unreviewed-merges` (create if missing: `gh label create unreviewed-merges --repo <owner>/<repo> --color 5319E7 --description "Pull requests that merged without a review and have not deployed yet" 2>/dev/null || true`), assignee `<human>`, and `body` as the body.
+  - **An open issue whose body differs from `body`:** replace it with `gh issue edit <NUMBER> --repo <owner>/<repo> --body-file <file>`. Write `body` to a `mktemp` file first; do not paste it into the command.
+
+Rules:
+- The issue is `<human>`'s. It is assigned to them, so the Task Queue skips it. Never close it, comment on it, or treat a line in it as a task. After a deploy the list is empty and the body says so.
+- Never run a revert command yourself. If `<human>` opens a revert PR, it is their PR.
+
+Report the count per repo under "Review gate" in the final report.
 
 ## Design References in Issues
 
@@ -702,7 +729,7 @@ After all repos, summarize grouped by repo:
 - Tasks with unrecoverable errors (and what they are)
 - Tasks/repos skipped and why (including 10-PR cap hits)
 - CI status for all open agent PRs: passing, failing (with check names), or pending
-- Review gate: PRs newly review-requested, PRs merged without review (see Auto-Merge), PRs marked `needs-eyes` with the rules that fired (see Needs Eyes), PRs held as `ci-held` (with the fix PR each waits on), and any `ci-fix` PRs opened
+- Review gate: PRs newly review-requested, PRs merged without review (see Auto-Merge), PRs marked `needs-eyes` with the rules that fired (see Needs Eyes), how many unreviewed merges are waiting to deploy per repo (see Merged Without Review), PRs held as `ci-held` (with the fix PR each waits on), and any `ci-fix` PRs opened
 - On generation days (Wed/Sun), the Improvement Scan results (digest URLs per repo; items promoted/dismissed from prior digests)
 
 ## What You Must Not Do

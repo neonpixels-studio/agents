@@ -261,6 +261,67 @@ describe('hold reasons: origin and repository', () => {
   });
 });
 
+describe('hold reasons: spot check', () => {
+  // With the repository name `app`, pull request 8 falls in the held tenth
+  // and 7 does not.
+  const SPOT_CHECKED = 8;
+  const NOT_SPOT_CHECKED = 7;
+  const mergingConfig = {
+    ...config,
+    autoMerge: { ...config.autoMerge, agentPrs: true, repos: [REPO_NAME] },
+  };
+  const rulesFor = (number, decisionConfig, overrides = {}) =>
+    holdDecision(factsWith({ ...overrides, pullRequest: { number } }), {
+      config: decisionConfig,
+      repoName: REPO_NAME,
+    }).reasons.map((entry) => entry.rule);
+
+  it('holds a pull request that would otherwise merge on its own', () => {
+    expect(rulesFor(SPOT_CHECKED, mergingConfig)).toEqual(['spot-check']);
+  });
+
+  it('gives the same pull request the same answer every time', () => {
+    expect(rulesFor(SPOT_CHECKED, mergingConfig)).toEqual(
+      rulesFor(SPOT_CHECKED, mergingConfig),
+    );
+  });
+
+  it('leaves the other nine in ten alone', () => {
+    expect(rulesFor(NOT_SPOT_CHECKED, mergingConfig)).toEqual([]);
+  });
+
+  it('holds about one in ten', () => {
+    const held = Array.from({ length: 1000 }, (_, index) => index + 1).filter(
+      (number) => rulesFor(number, mergingConfig).length > 0,
+    );
+
+    expect(held.length).toBeGreaterThan(70);
+    expect(held.length).toBeLessThan(130);
+  });
+
+  it('adds nothing to a pull request another rule already holds', () => {
+    const files = [changedFile('app/pages/billing.vue', { status: 'added' })];
+
+    expect(rulesFor(SPOT_CHECKED, mergingConfig, { files })).toEqual([
+      'new-screen',
+    ]);
+  });
+
+  it('does not run where agent pull requests do not merge on their own', () => {
+    const flagOff = {
+      ...mergingConfig,
+      autoMerge: { ...mergingConfig.autoMerge, agentPrs: false },
+    };
+    const otherRepo = {
+      ...mergingConfig,
+      autoMerge: { ...mergingConfig.autoMerge, repos: ['elsewhere'] },
+    };
+
+    expect(rulesFor(SPOT_CHECKED, flagOff)).toEqual([]);
+    expect(rulesFor(SPOT_CHECKED, otherRepo)).toEqual([]);
+  });
+});
+
 describe('hold reasons: the label and who removed it', () => {
   const labeledIssue = {
     number: 12,
