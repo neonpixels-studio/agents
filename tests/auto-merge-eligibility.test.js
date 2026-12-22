@@ -164,6 +164,11 @@ describe('autoMergeDecision for Dependabot', () => {
       { labels: [{ name: 'ci-held' }] },
       'is labeled ci-held',
     ],
+    [
+      'the needs-eyes label',
+      { labels: [{ name: 'needs-eyes' }] },
+      'is labeled needs-eyes',
+    ],
     ['a conflict', { mergeStateStatus: 'DIRTY' }, 'merge state is DIRTY'],
     ['a draft', { isDraft: true }, 'is a draft'],
     [

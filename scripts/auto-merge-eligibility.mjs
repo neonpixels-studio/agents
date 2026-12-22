@@ -19,7 +19,7 @@ import { pathToFileURL } from 'node:url';
 
 const DEPENDABOT_LOGINS = ['app/dependabot', 'dependabot[bot]', 'dependabot'];
 const CI_FIX_LABEL = 'ci-fix';
-const HOLD_LABELS = ['blocked', 'ci-held', 'untrusted-origin'];
+const HOLD_LABELS = ['blocked', 'ci-held', 'untrusted-origin', 'needs-eyes'];
 const MERGEABLE_STATES = ['CLEAN', 'HAS_HOOKS'];
 const PASSING_CONCLUSIONS = ['SUCCESS', 'NEUTRAL', 'SKIPPED'];
 // Data files only. A `package.json` override or a JavaScript allowlist can run

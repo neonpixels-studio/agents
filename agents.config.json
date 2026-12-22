@@ -64,5 +64,8 @@
       "basin": "basin.fm",
       "farflung": "farflung.io"
     }
+  },
+  "needsEyes": {
+    "repos": ["basin"]
   }
 }
