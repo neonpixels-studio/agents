@@ -62,6 +62,7 @@ What this does not cover: workers run as the same OS user as everything else on 
 | ---- | ---------- |
 | [`CLAUDE.md`](CLAUDE.md) | The program. The orchestrator's full operating spec: task queue, prompt templates, retry limits, review gate, e2e procedure. |
 | [`docs/improvement-scan.md`](docs/improvement-scan.md) | Sub-spec for the scan pass phases, read on demand to keep CLAUDE.md small. |
+| [`docs/held-paths.md`](docs/held-paths.md) | Which paths wait for the human's review, where that list lives (each repo's `CODEOWNERS`), and how it is enforced. |
 | [`agents.config.json`](agents.config.json) | Everything installation-specific. |
 | [`run.sh`](run.sh) | The shell around the orchestrator: locking, log rotation, the pre-run usage skip, the background-wait ceiling, and detection of failure modes that exit quietly. |
 | [`launchd/`](launchd/) | The schedule. |
@@ -138,6 +139,7 @@ The program is markdown, so the tests guard what a markdown linter can't:
 - **Spec hygiene.** No GitHub logins, Sentry org, or machine paths hardcoded outside `agents.config.json`; every `(see Section)` names a heading that exists; README links resolve.
 - **Config.** `scripts/validate-config.mjs` checks `agents.config.json`: real GitHub URLs, no repo both active and disabled, booleans where switches belong, Sentry and site-scan maps only reference known repos. `run.sh` runs the same validator before every run.
 - **`run.sh`.** Runs in a sandbox with stubbed `claude` and `direnv` to check the tool and config guards, the error table (including the `^errorTable` anchor), lock handling, the usage-meter skip (fresh, stale, missing, and malformed readings), and detection of failures that exit quietly.
+- **Held paths.** `scripts/held-paths.mjs` is tested against the `CODEOWNERS` pattern rules GitHub documents: anchoring, directories, `*` and `**`, last match wins, and a line with no owner. Patterns GitHub does not support are reported, not guessed at.
 - **`scripts/trim-logs.mjs` and the launchd template.**
 
 ```bash
