@@ -71,5 +71,8 @@
   },
   "deployWorkflows": {
     "basin": "weekly-production-deploy.yml"
+  },
+  "specCheck": {
+    "repos": ["basin"]
   }
 }

@@ -8,10 +8,13 @@
 //
 // Usage:
 //   gh pr view <PR-URL> --json author,title,body,labels,isDraft,mergeStateStatus,headRefOid,commits,statusCheckRollup,files,reviewDecision,reviewRequests,reviews,comments \
-//     | node scripts/auto-merge-eligibility.mjs --config agents.config.json --repo <repo-name> [--hold-decision <file>]
+//     | node scripts/auto-merge-eligibility.mjs --config agents.config.json --repo <repo-name> [--hold-decision <file>] [--spec-check <file>]
 //
 // `--hold-decision` is the output of hold-reasons.mjs for the same pull
-// request. An agent pull request is never eligible without it.
+// request. An agent pull request is never eligible without it. `--spec-check`
+// is the verifier's verdict (see CLAUDE.md → Spec Check); in a repo listed in
+// `specCheck.repos` an agent pull request is never eligible without that
+// either.
 //
 // Prints {"kind": "dependabot" | "ci-fix" | "agent" | null, "eligible": boolean,
 // "reasons": [...], "headCommit": "<sha>"}. `reasons` lists every hold; it is
@@ -42,6 +45,7 @@ const CI_FIX_KIND = 'ci-fix';
 const AGENT_KIND = 'agent';
 const CHANGES_REQUESTED = 'CHANGES_REQUESTED';
 const APPROVED = 'APPROVED';
+const PASSING_SPEC_VERDICTS = ['pass', 'no-criteria'];
 
 const KINDS = {
   dependabot: { flag: 'dependabot', holds: dependabotHolds },
@@ -256,10 +260,31 @@ function reviewHolds(pullRequest, human) {
   return [...requested, ...changesRequested, ...spoke];
 }
 
-function agentHolds(pullRequest, { config, holdDecision }) {
+// Where the spec check is on, the verifier must have passed the commit being
+// merged. Elsewhere it is not asked for.
+function specCheckHolds(pullRequest, { config, repo, specCheck }) {
+  if (!(config.specCheck?.repos ?? []).includes(repo)) {
+    return [];
+  }
+
+  if (!specCheck) {
+    return ['the spec check has not been run'];
+  }
+
+  if (specCheck.headCommit !== pullRequest.headRefOid) {
+    return ['the spec check judged a different commit'];
+  }
+
+  return PASSING_SPEC_VERDICTS.includes(specCheck.verdict)
+    ? []
+    : [`the spec check did not pass: ${specCheck.verdict ?? 'no verdict'}`];
+}
+
+function agentHolds(pullRequest, context) {
   return [
-    ...holdDecisionHolds(pullRequest, holdDecision),
-    ...reviewHolds(pullRequest, config.identities.human),
+    ...holdDecisionHolds(pullRequest, context.holdDecision),
+    ...reviewHolds(pullRequest, context.config.identities.human),
+    ...specCheckHolds(pullRequest, context),
   ];
 }
 
@@ -309,28 +334,30 @@ function optionValue(args, name) {
   return index === -1 ? undefined : args[index + 1];
 }
 
+function optionalJson(path) {
+  return path ? JSON.parse(readFileSync(path, 'utf8')) : null;
+}
+
 function main(args) {
   const configPath = optionValue(args, '--config');
   const repo = optionValue(args, '--repo');
 
   if (!configPath || !repo) {
     console.error(
-      'usage: auto-merge-eligibility.mjs --config <path> --repo <repo-name> [--hold-decision <file>] < pull-request.json',
+      'usage: auto-merge-eligibility.mjs --config <path> --repo <repo-name> [--hold-decision <file>] [--spec-check <file>] < pull-request.json',
     );
     return 2;
   }
 
-  const holdDecisionPath = optionValue(args, '--hold-decision');
   const config = JSON.parse(readFileSync(configPath, 'utf8'));
-  const holdDecision = holdDecisionPath
-    ? JSON.parse(readFileSync(holdDecisionPath, 'utf8'))
-    : null;
+  const context = {
+    config,
+    repo,
+    holdDecision: optionalJson(optionValue(args, '--hold-decision')),
+    specCheck: optionalJson(optionValue(args, '--spec-check')),
+  };
   const pullRequest = JSON.parse(readFileSync(0, 'utf8'));
-  console.log(
-    JSON.stringify(
-      autoMergeDecision(pullRequest, { config, repo, holdDecision }),
-    ),
-  );
+  console.log(JSON.stringify(autoMergeDecision(pullRequest, context)));
 
   return 0;
 }

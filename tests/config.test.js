@@ -154,6 +154,16 @@ describe('validateConfig', () => {
       'deployWorkflows.basin has an invalid value: .github/workflows/deploy',
     ],
     [
+      'spec check settings missing',
+      (config) => delete config.specCheck,
+      'specCheck.repos must be an array',
+    ],
+    [
+      'spec check for an unknown repo',
+      (config) => (config.specCheck.repos = ['nowhere']),
+      'specCheck.repos references unknown repo: nowhere',
+    ],
+    [
       'needs-eyes settings missing',
       (config) => delete config.needsEyes,
       'needsEyes.repos must be an array',
