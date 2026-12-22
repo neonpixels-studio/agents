@@ -144,6 +144,7 @@ The program is markdown, so the tests guard what a markdown linter can't:
 - **Held paths.** `scripts/held-paths.mjs` is tested against the `CODEOWNERS` pattern rules GitHub documents: anchoring, directories, `*` and `**`, last match wins, and a line with no owner. Patterns GitHub does not support are reported, not guessed at.
 - **Hold rules.** `scripts/hold-reasons.mjs` has a test per rule (held path, new screen or route, rewritten screen, untrusted origin, declared open decision, review loop, packages repo, the label and who removed it), and its GitHub reads run against a stand-in for `gh`.
 - **Unreviewed merges.** `scripts/undeployed-merges.mjs` is tested for which merges it lists (merged by the agent, not yet in the last deployed commit) and for the issue body it writes.
+- **After a deploy.** `scripts/post-deploy-check.mjs` (did the Sentry issues a deploy claimed to fix come back, are scheduled jobs checking in) and `scripts/regression-tally.mjs` (which hold rule fires on each pull request a later fix blamed) run against stand-ins for `gh` and the Sentry API.
 - **`scripts/trim-logs.mjs` and the launchd template.**
 
 ```bash

@@ -65,8 +65,9 @@ export function issueBody({ merges, deployedCommit, deployedAt }) {
   ].join('\n');
 }
 
-function lastDeploy(github, repo, workflow) {
-  const runs = JSON.parse(
+// Newest first.
+export function successfulDeploys(github, repo, workflow, limit) {
+  return JSON.parse(
     output(github, [
       'run',
       'list',
@@ -79,20 +80,18 @@ function lastDeploy(github, repo, workflow) {
       '--status',
       'success',
       '--limit',
-      '1',
+      String(limit),
       '--json',
       'headSha,createdAt',
     ]),
   );
-
-  return runs[0] ?? null;
 }
 
-function commitsSince(github, repo, commit) {
+export function commitsBetween(github, repo, from, to) {
   return output(github, [
     'api',
     '--paginate',
-    `repos/${repo}/compare/${commit}...${DEPLOY_BRANCH}`,
+    `repos/${repo}/compare/${from}...${to}`,
     '--jq',
     '.commits[].sha',
   ])
@@ -108,7 +107,7 @@ function searchStart(deployedAt) {
   return day(start.toISOString());
 }
 
-function mergedSince(github, repo, deployedAt) {
+export function mergedSince(github, repo, deployedAt) {
   return JSON.parse(
     output(github, [
       'pr',
@@ -124,7 +123,7 @@ function mergedSince(github, repo, deployedAt) {
       '--limit',
       MERGED_LIMIT,
       '--json',
-      'number,title,url,mergedAt,mergedBy,mergeCommit',
+      'number,title,url,body,mergedAt,mergedBy,mergeCommit',
     ]),
   );
 }
@@ -145,16 +144,21 @@ export function listUndeployedMerges(github, { config, repo }) {
     return skipped(`${repoName} has no entry in deployWorkflows`);
   }
 
-  const deploy = lastDeploy(github, repo, workflow);
+  const [deploy] = successfulDeploys(github, repo, workflow, 1);
 
-  if (deploy === null) {
+  if (deploy === undefined) {
     return skipped(`${workflow} has no successful run on ${DEPLOY_BRANCH}`);
   }
 
   const merges = undeployedMerges(
     {
       pullRequests: mergedSince(github, repo, deploy.createdAt),
-      undeployedCommits: commitsSince(github, repo, deploy.headSha),
+      undeployedCommits: commitsBetween(
+        github,
+        repo,
+        deploy.headSha,
+        DEPLOY_BRANCH,
+      ),
       agent: config.identities.agent,
     },
     repo,
