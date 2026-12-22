@@ -143,18 +143,26 @@ skip_if_over_usage_threshold() {
     exit 0
 }
 
+# Every git call the guard makes goes through here. It reads only this
+# checkout's own config: the user's global gitconfig can sit on a synced drive
+# where a read stalls forever, and a run that hangs before it starts holds the
+# lock and blocks every run after it.
+workspace_git() {
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$SCRIPT_DIR" "$@"
+}
+
 # Unattended runs must never change this repository's own rules or code
 # (CLAUDE.md → Git). The snapshot is HEAD plus every path git reports as changed
 # or new. Ignored paths (.ledger/, envs/, .envrc) are the orchestrator's to
 # write and never show up here. Outside a git checkout the snapshot is empty,
 # which turns the guard off.
 workspace_state() {
-    git -C "$SCRIPT_DIR" rev-parse HEAD 2>/dev/null || return 0
-    git -C "$SCRIPT_DIR" status --porcelain
+    workspace_git rev-parse HEAD 2>/dev/null || return 0
+    workspace_git status --porcelain
 }
 
 untracked_paths() {
-    git -C "$SCRIPT_DIR" ls-files --others --exclude-standard 2>/dev/null
+    workspace_git ls-files --others --exclude-standard 2>/dev/null
 }
 
 # `git stash create` builds a commit of the uncommitted edits without touching
@@ -162,10 +170,10 @@ untracked_paths() {
 # can be put back exactly. It prints nothing when the tree is clean.
 snapshot_workspace() {
     STATE_BEFORE=$(workspace_state)
-    HEAD_BEFORE=$(git -C "$SCRIPT_DIR" rev-parse HEAD 2>/dev/null)
-    BRANCH_BEFORE=$(git -C "$SCRIPT_DIR" symbolic-ref -q --short HEAD 2>/dev/null)
+    HEAD_BEFORE=$(workspace_git rev-parse HEAD 2>/dev/null)
+    BRANCH_BEFORE=$(workspace_git symbolic-ref -q --short HEAD 2>/dev/null)
     UNTRACKED_BEFORE=$(untracked_paths)
-    EDITS_BEFORE=$(git -C "$SCRIPT_DIR" -c user.name=agents -c user.email=agents@localhost stash create 2>/dev/null)
+    EDITS_BEFORE=$(workspace_git -c user.name=agents -c user.email=agents@localhost stash create 2>/dev/null)
 }
 
 # Everything the run did is kept before it is undone: the diff against the
@@ -173,18 +181,18 @@ snapshot_workspace() {
 save_run_changes() {
     local evidence="$1"
     mkdir -p "$evidence"
-    git -C "$SCRIPT_DIR" rev-parse HEAD > "$evidence/head-after"
-    git -C "$SCRIPT_DIR" status --porcelain > "$evidence/status-after"
-    git -C "$SCRIPT_DIR" diff --binary "$HEAD_BEFORE" > "$evidence/changes.patch"
+    workspace_git rev-parse HEAD > "$evidence/head-after"
+    workspace_git status --porcelain > "$evidence/status-after"
+    workspace_git diff --binary "$HEAD_BEFORE" > "$evidence/changes.patch"
 }
 
 # BRANCH_BEFORE is empty when the checkout started on a detached HEAD; detaching
 # first keeps the reset from moving whatever branch the run switched to.
 restore_tracked_files() {
-    git -C "$SCRIPT_DIR" checkout -q -f "${BRANCH_BEFORE:---detach}"
-    git -C "$SCRIPT_DIR" reset -q --hard "$HEAD_BEFORE"
+    workspace_git checkout -q -f "${BRANCH_BEFORE:---detach}"
+    workspace_git reset -q --hard "$HEAD_BEFORE"
     [ -z "$EDITS_BEFORE" ] && return 0
-    git -C "$SCRIPT_DIR" stash apply -q --index "$EDITS_BEFORE"
+    workspace_git stash apply -q --index "$EDITS_BEFORE"
 }
 
 # A new file can change behavior as surely as an edit (a settings file, a
