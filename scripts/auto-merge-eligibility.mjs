@@ -1,15 +1,19 @@
 #!/usr/bin/env node
-// Decides whether a pull request may merge without the human's review. Only two
-// kinds ever qualify: a Dependabot patch or minor bump that went green untouched,
-// and a `ci-fix` pull request that changes nothing but lockfiles and the audit
-// allowlist. Everything else gets a review request as before. See CLAUDE.md →
-// Auto-Merge.
+// Decides whether a pull request may merge without the human's review. Three
+// kinds can qualify: a Dependabot patch or minor bump that went green untouched,
+// a `ci-fix` pull request that changes nothing but lockfiles and the audit
+// allowlist, and any other agent pull request that the hold rules
+// (scripts/hold-reasons.mjs) did not hold. Everything else gets a review
+// request as before. See CLAUDE.md → Auto-Merge.
 //
 // Usage:
-//   gh pr view <PR-URL> --json author,title,body,labels,isDraft,mergeStateStatus,headRefOid,commits,statusCheckRollup,files \
-//     | node scripts/auto-merge-eligibility.mjs --config agents.config.json --repo <repo-name>
+//   gh pr view <PR-URL> --json author,title,body,labels,isDraft,mergeStateStatus,headRefOid,commits,statusCheckRollup,files,reviewDecision,reviewRequests,reviews,comments \
+//     | node scripts/auto-merge-eligibility.mjs --config agents.config.json --repo <repo-name> [--hold-decision <file>]
 //
-// Prints {"kind": "dependabot" | "ci-fix" | null, "eligible": boolean,
+// `--hold-decision` is the output of hold-reasons.mjs for the same pull
+// request. An agent pull request is never eligible without it.
+//
+// Prints {"kind": "dependabot" | "ci-fix" | "agent" | null, "eligible": boolean,
 // "reasons": [...], "headCommit": "<sha>"}. `reasons` lists every hold; it is
 // empty exactly when `eligible` is true. `headCommit` is the commit that was
 // judged, for `gh pr merge --match-head-commit`, so a push that lands after
@@ -34,9 +38,15 @@ const BODY_BUMP =
   /^Updates `(?<name>[^`]+)` from (?<from>\S+) to (?<to>\S+)$/gm;
 const VERSION = /^v?(?<major>\d+)\.\d+/;
 
+const CI_FIX_KIND = 'ci-fix';
+const AGENT_KIND = 'agent';
+const CHANGES_REQUESTED = 'CHANGES_REQUESTED';
+const APPROVED = 'APPROVED';
+
 const KINDS = {
   dependabot: { flag: 'dependabot', holds: dependabotHolds },
-  'ci-fix': { flag: 'ciFix', holds: ciFixHolds },
+  [CI_FIX_KIND]: { flag: 'ciFix', holds: ciFixHolds },
+  [AGENT_KIND]: { flag: 'agentPrs', holds: agentHolds },
 };
 
 const labelNames = (pullRequest) =>
@@ -49,11 +59,13 @@ function kindOf(pullRequest, config) {
     return 'dependabot';
   }
 
-  const isAgentCiFix =
-    login === config.identities.agent &&
-    labelNames(pullRequest).includes(CI_FIX_LABEL);
+  if (login !== config.identities.agent) {
+    return null;
+  }
 
-  return isAgentCiFix ? 'ci-fix' : null;
+  return labelNames(pullRequest).includes(CI_FIX_LABEL)
+    ? CI_FIX_KIND
+    : AGENT_KIND;
 }
 
 function configHolds(kind, config, repo) {
@@ -177,27 +189,119 @@ function ciFixHolds(pullRequest) {
       ];
 }
 
-export function autoMergeDecision(pullRequest, { config, repo }) {
-  const kind = kindOf(pullRequest, config);
-  const headCommit = pullRequest.headRefOid ?? null;
+// The hold rules must have run, in this repo, on the commit being merged, and
+// must not have held it.
+function holdDecisionHolds(pullRequest, holdDecision) {
+  if (!holdDecision) {
+    return ['the hold rules have not been run'];
+  }
+
+  if (holdDecision.skipped) {
+    return [`the hold rules do not run here: ${holdDecision.skipped}`];
+  }
+
+  if (holdDecision.headCommit !== pullRequest.headRefOid) {
+    return ['the hold rules judged a different commit'];
+  }
+
+  if (holdDecision.hold === false) {
+    return [];
+  }
+
+  const details = (holdDecision.reasons ?? []).map(
+    (reason) => `held: ${reason.detail}`,
+  );
+
+  return details.length > 0 ? details : ['held by the hold rules'];
+}
+
+function humanSpokeAfterLastCommit(pullRequest, human) {
+  const lastCommitAt = (pullRequest.commits ?? []).at(-1)?.committedDate ?? '';
+  const comments = pullRequest.comments.map((comment) => ({
+    login: comment.author?.login,
+    at: comment.createdAt,
+  }));
+  const reviews = pullRequest.reviews
+    .filter((review) => review.state !== APPROVED)
+    .map((review) => ({ login: review.author?.login, at: review.submittedAt }));
+
+  return [...comments, ...reviews].some(
+    (entry) => entry.login === human && entry.at > lastCommitAt,
+  );
+}
+
+// A pull request the human is already looking at is theirs to merge.
+function reviewHolds(pullRequest, human) {
+  const known = ['reviewRequests', 'reviews', 'comments'].every((field) =>
+    Array.isArray(pullRequest[field]),
+  );
+
+  if (!known) {
+    return ['review state is unknown'];
+  }
+
+  const requested = pullRequest.reviewRequests.some(
+    (request) => request.login === human,
+  )
+    ? [`review is already requested from ${human}`]
+    : [];
+  const changesRequested =
+    pullRequest.reviewDecision === CHANGES_REQUESTED
+      ? ['changes were requested']
+      : [];
+  const spoke = humanSpokeAfterLastCommit(pullRequest, human)
+    ? [`${human} commented after the last commit`]
+    : [];
+
+  return [...requested, ...changesRequested, ...spoke];
+}
+
+function agentHolds(pullRequest, { config, holdDecision }) {
+  return [
+    ...holdDecisionHolds(pullRequest, holdDecision),
+    ...reviewHolds(pullRequest, config.identities.human),
+  ];
+}
+
+function decisionFor(kind, pullRequest, context) {
+  const reasons = [
+    ...configHolds(kind, context.config, context.repo),
+    ...stateHolds(pullRequest),
+    ...checkHolds(pullRequest),
+    ...KINDS[kind].holds(pullRequest, context),
+  ];
+
+  return {
+    kind,
+    eligible: reasons.length === 0,
+    reasons,
+    headCommit: pullRequest.headRefOid ?? null,
+  };
+}
+
+export function autoMergeDecision(pullRequest, context) {
+  const kind = kindOf(pullRequest, context.config);
 
   if (kind === null) {
     return {
       kind,
       eligible: false,
-      reasons: ['not a Dependabot or ci-fix pull request'],
-      headCommit,
+      reasons: ['not a Dependabot or agent pull request'],
+      headCommit: pullRequest.headRefOid ?? null,
     };
   }
 
-  const reasons = [
-    ...configHolds(kind, config, repo),
-    ...stateHolds(pullRequest),
-    ...checkHolds(pullRequest),
-    ...KINDS[kind].holds(pullRequest),
-  ];
+  const decision = decisionFor(kind, pullRequest, context);
 
-  return { kind, eligible: reasons.length === 0, reasons, headCommit };
+  if (kind !== CI_FIX_KIND || decision.eligible) {
+    return decision;
+  }
+
+  // A ci-fix that changes more than lockfiles can still merge the way any
+  // other agent pull request does.
+  const asAgent = decisionFor(AGENT_KIND, pullRequest, context);
+
+  return asAgent.eligible ? asAgent : decision;
 }
 
 function optionValue(args, name) {
@@ -211,14 +315,22 @@ function main(args) {
 
   if (!configPath || !repo) {
     console.error(
-      'usage: auto-merge-eligibility.mjs --config <path> --repo <repo-name> < pull-request.json',
+      'usage: auto-merge-eligibility.mjs --config <path> --repo <repo-name> [--hold-decision <file>] < pull-request.json',
     );
     return 2;
   }
 
+  const holdDecisionPath = optionValue(args, '--hold-decision');
   const config = JSON.parse(readFileSync(configPath, 'utf8'));
+  const holdDecision = holdDecisionPath
+    ? JSON.parse(readFileSync(holdDecisionPath, 'utf8'))
+    : null;
   const pullRequest = JSON.parse(readFileSync(0, 'utf8'));
-  console.log(JSON.stringify(autoMergeDecision(pullRequest, { config, repo })));
+  console.log(
+    JSON.stringify(
+      autoMergeDecision(pullRequest, { config, repo, holdDecision }),
+    ),
+  );
 
   return 0;
 }
