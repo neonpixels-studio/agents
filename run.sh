@@ -19,8 +19,9 @@ SESSION_SKIP_THRESHOLD=0.75
 MAX_RUN_SECONDS=21600
 STOP_GRACE_SECONDS=5
 
-# The guard's git calls take milliseconds. The override exists for the tests.
-GUARD_GIT_TIMEOUT_SECONDS="${AGENTS_GUARD_GIT_TIMEOUT_SECONDS:-60}"
+# The commands a run needs before it starts take milliseconds. The override
+# exists for the tests.
+STARTUP_TIMEOUT_SECONDS="${AGENTS_STARTUP_TIMEOUT_SECONDS:-60}"
 # What the shell reports for a command ended by SIGALRM (128 + 14).
 TIMED_OUT_STATUS=142
 
@@ -44,7 +45,7 @@ log_error_row() {
     local datestr row tmp
     [ -z "$ERROR_LOG_FILE" ] && return 0
     datestr=$(ordinal_date)
-    row="| ${datestr} | agents | ${repo} | ${note} |"
+    row="| ${datestr} | agents | ${repo} | ${note} (run of ${TIMESTAMP:11:5}) |"
 
     if [ ! -f "$ERROR_LOG_FILE" ]; then
         mkdir -p "$(dirname "$ERROR_LOG_FILE")"
@@ -90,9 +91,28 @@ load_error_log_path() {
 # Every per-installation value lives in agents.config.json, checked by the same
 # validator CI runs. A typo such as `sentry.enable` aborts the run instead of
 # silently disabling a phase.
+# macOS ships no `timeout`, so perl sets an alarm and becomes the command,
+# which the alarm then ends.
+with_time_limit() {
+    perl -e 'alarm shift; exec @ARGV' "$STARTUP_TIMEOUT_SECONDS" "$@"
+}
+
+# On macOS a program started by launchd blocks forever when it opens a file in
+# a protected place (an external or synced drive) while a privacy prompt is
+# waiting unanswered on the screen. Nothing errors and nothing is logged, so a
+# run that meets this says so and stops.
+abort_blocked() {
+    local program="$1"
+    log_error_row "Run aborted: $program did not answer within ${STARTUP_TIMEOUT_SECONDS}s in this checkout, so the run never started. On macOS this is usually a privacy prompt waiting unanswered on this machine's screen: answer it, or see README > Known limitations." "all"
+    abort_run "$program did not answer within ${STARTUP_TIMEOUT_SECONDS}s"
+}
+
 validate_config_or_abort() {
-    local config_errors
-    config_errors=$(node "$SCRIPT_DIR/scripts/validate-config.mjs" "$CONFIG_FILE" 2>&1) && return 0
+    local config_errors status
+    config_errors=$(with_time_limit node "$SCRIPT_DIR/scripts/validate-config.mjs" "$CONFIG_FILE" 2>&1)
+    status=$?
+    [ "$status" -eq 0 ] && return 0
+    [ "$status" -eq "$TIMED_OUT_STATUS" ] && abort_blocked node
     echo "$config_errors" >> "$LOG_FILE"
     log_error_row "Run aborted: agents.config.json is invalid: $(head -1 <<< "$config_errors") (see agents.log for all errors)" "all"
     abort_run "$CONFIG_FILE is invalid"
@@ -203,11 +223,9 @@ skip_if_over_usage_threshold() {
 # checkout's own config: the user's global gitconfig can sit on a synced drive
 # where a read stalls forever, and a run that hangs before it starts holds the
 # lock and blocks every run after it. For the same reason every call has a time
-# limit: macOS ships no `timeout`, so perl sets an alarm and becomes git, which
-# the alarm then ends.
+# limit.
 workspace_git() {
-    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
-        perl -e 'alarm shift; exec @ARGV' "$GUARD_GIT_TIMEOUT_SECONDS" git -C "$SCRIPT_DIR" "$@"
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 with_time_limit git -C "$SCRIPT_DIR" "$@"
 }
 
 # Without git the guard cannot see what the run changes, and a run that cannot
@@ -216,8 +234,7 @@ workspace_git() {
 abort_if_git_does_not_answer() {
     workspace_git rev-parse --git-dir >/dev/null 2>&1
     [ $? -eq "$TIMED_OUT_STATUS" ] || return 0
-    log_error_row "Run aborted: git did not answer within ${GUARD_GIT_TIMEOUT_SECONDS}s in this checkout, so the run could not be guarded and never started. Run \`git -C $SCRIPT_DIR status\` by hand to see what it is waiting on." "all"
-    abort_run "git did not answer within ${GUARD_GIT_TIMEOUT_SECONDS}s"
+    abort_blocked git
 }
 
 # Unattended runs must never change this repository's own rules or code
