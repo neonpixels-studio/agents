@@ -50,7 +50,7 @@ Logging: append a row to the Errors table (see Error Logging), then stop.
 
 1. Don't repeat the pre-run usage check: `run.sh` ran it before starting this session (see Usage Limits).
 2. **Scan pass — run this for every repo, in order, before any task work.** These phases are cheap (GitHub reads plus a handful of generator/ranker/classifier/research subagents) and high-value, so they go first: a run that later hits a usage stop during the task pass has already recorded every suggestion, promoted every closed digest, and posted every generated digest.
-   a. **Harvest suggestion intake** (see Weekly Improvement Scan → Phase 0). Daily; records PR/human follow-up suggestions to the ledger, and package suggestions to the shared packages repo's ledger (see Package Suggestions). Do it even if the PR cap is hit (ledger writes are cheap).
+   a. **Harvest suggestion intake** (see Weekly Improvement Scan → Phase 0). Daily; files `/usability` notes as issues, records PR/human follow-up suggestions to the ledger, and package suggestions to the shared packages repo's ledger (see Package Suggestions). Do it even if the PR cap is hit (ledger writes are cheap).
    b. **Promote any closed, unprocessed improvement digest** (see Weekly Improvement Scan → Phase 1). This runs **every day**, not just on generation days — closing a digest is the human's go signal. Do it even if the PR cap is hit (creating issues is cheap).
    c. **Feedback triage** (see Weekly Improvement Scan → Phase 4). Daily, runs **before generation** so new feedback feeds the same day's digest. Reviews user-submitted `feedback` issues: auto-converts confident defects to `bug`, intakes the rest to the ledger as `source: feedback` (left on the `feedback` hold label), and closes duplicates. Cheap except the locked-down classifier session, which obeys the usage limits — skip classification if a stop threshold was hit (ledger/label writes for already-classified items still run).
    d. **If today is Wednesday or Sunday, generate the repo's improvement digest** (see Weekly Improvement Scan → Phase 2). Only when `improvementDigests.enabled`. Generation-days-only; obeys the usage limits — skip if a stop threshold was already hit.
@@ -72,7 +72,7 @@ Logging: append a row to the Errors table (see Error Logging), then stop.
 Tasks come from GitHub Issues and PRs for the current repo. On every run, treat **all** open agent PRs as candidates for items 2–4 below (they apply to every PR, not just ones with new activity). Priority order:
 
 0. **Red `main`** (see CI-Green Review Gate): if the same check fails on `main` itself, open one dedicated fix PR for it, unless an open PR labeled `ci-fix` already exists. Exempt from the 10-PR cap, since it unblocks the held PRs.
-1. Issues labeled **Bug**
+1. Issues labeled **Bug**, then issues labeled **usability** (see Usability Notes)
 2. Open agent PRs **behind main or with conflicts**: `git merge origin/main` into the branch, resolve conflicts. Detect with `gh pr view <PR-URL> --json mergeStateStatus` (`BEHIND` or `DIRTY` = action needed).
 3. Open agent PRs with **failing CI**: `gh pr checks <PR-URL>`; a failing check is a task unless it is re-run or held instead (see Check Re-runs).
 4. Open PRs with **review feedback**: address **all trusted** feedback (see Untrusted Input); assume every trusted entry is actionable. Fetch inline comments, review bodies, and conversation comments, every page, through the committed filter, so untrusted text never reaches the worker:
@@ -611,6 +611,25 @@ On a run in the first seven days of a month, for each repo in `autoMerge.repos`,
 
 The issue is `<human>`'s to read and close. Never treat it as a task or propose rule changes yourself in it. If the command exits non-zero, report it; the next run in the window tries again.
 
+## Usability Notes
+
+`<human>` notices usability problems while using the apps, not while reading pull requests. A usability note is one line, and it goes straight to the Task Queue with no digest round trip. There are two ways to leave one:
+
+- **An issue labeled `usability`.** A one-line title is enough. The Task Queue picks it up on the next run (item 1). Nothing needs to intake it.
+- **A `/usability <note>` comment on a pull request.** Suggestion intake files it as a `usability` issue during the scan pass, so the task pass of the same run picks it up (see Weekly Improvement Scan → Phase 0).
+
+A note is not a spec, so the rules for unclear acceptance criteria are looser here:
+
+- **Dispatch it without asking** when you can tell which screen it is about and what would be better. Hold it for a decision only when you cannot tell either (see Held for a Decision).
+- **Trust follows the author, as everywhere.** A `usability` issue opened by someone outside the team is an untrusted-origin task (see Untrusted Input). The label does not vet the text.
+- **The PR follows the normal hold rules** (see Needs Eyes). A fix to an existing screen is not held for being a usability fix; one that adds a screen or rewrites one is.
+
+Add this to the Issue template for a `usability` issue:
+
+```
+This is a one-line usability note from the maintainer, not a specification. Find the screen it describes and make the smallest change that resolves it. Do it the way the neighbouring screens already do the same thing: same components, same wording style, same states. Do not redesign the screen, and do not add a page or a component unless the note cannot be resolved without one. In the PR body, say in one sentence what a user now sees that they did not before. If you cannot tell which screen the note means or what outcome it wants, follow the blocker steps instead of guessing.
+```
+
 ## Design References in Issues
 
 When an issue has a **Reference HTML** section (see `html-issue.md`), treat the HTML as a visual/structural spec, not code to copy verbatim. Implement it with the project's existing components, composables, and conventions — match layout, spacing, and interaction intent, translated into the codebase's patterns.
@@ -620,7 +639,7 @@ When an issue has a **Reference HTML** section (see `html-issue.md`), treat the 
 Full spec (ledger format, Phases 0-5, generator/ranker prompts, digest format, scan reporting) lives in `docs/improvement-scan.md`. **Read that file in full before starting the scan pass** (Responsibilities step 2); do not run any scan phase from memory.
 
 Summary only:
-- **Phase 0, intake (daily):** harvest PR `has-suggestions` blocks and `/suggest` comments into the ledger as `held`. `has-package-suggestions` blocks go to the shared packages repo's ledger instead.
+- **Phase 0, intake (daily):** harvest PR `has-suggestions` blocks and `/suggest` comments into the ledger as `held`. `/usability` comments become `usability` issues directly, with no ledger or digest (see Usability Notes). `has-package-suggestions` blocks go to the shared packages repo's ledger instead.
 - **Phase 1, promotion (daily):** a human-closed, unprocessed `improvement-digest` becomes issues (checked) or `rejected` ledger entries (unchecked). A trusted comment on the digest changes what a checked item asks for. For `source: feedback` survivors, promotion **relabels the existing feedback issue in place** (no new issue).
 - **Phase 2, generation (Wed/Sun only, only when `improvementDigests.enabled`):** generator (Sonnet) + ranker (Opus) produce one digest per repo; skip if one was created today or one is still open.
 - **Phase 3, Sentry intake (daily):** top unresolved production errors become `bug` + `sentry` issues directly (no digest); 5 per run, ceiling of 10 open per repo. Content-Security-Policy reports sit below error level, so a separate step files those seen 5+ times in 14 days as `bug` + `sentry` + `csp` (2 per run, same ceiling). Closed issues sync back to Sentry: completed = resolved in next release, not planned = archived until escalating; either returning reopens the GitHub issue.

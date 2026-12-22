@@ -36,6 +36,7 @@ Every worker runs the same checks CI runs before it pushes, then gets an indepen
 ### Where the human stays in the loop
 
 - **Merging** is the human's job. The exception is opt-in, per repo, behind three flags in `autoMerge`. Two are narrow: a green Dependabot patch or minor bump that nobody had to fix, and a `ci-fix` that changes only lockfiles and `audit-allowlist.json`. The third, `agentPrs`, turns the default around for that repo: a green agent PR merges unless a hold rule marks it `needs-eyes` ([`scripts/hold-reasons.mjs`](scripts/hold-reasons.mjs)), and held paths are also enforced by GitHub through `CODEOWNERS` ([`docs/held-paths.md`](docs/held-paths.md)). Scripts decide ([`scripts/auto-merge-eligibility.mjs`](scripts/auto-merge-eligibility.mjs)), not the model, and every flag ships off.
+- **A usability note is one line.** Open an issue labeled `usability`, or comment `/usability <note>` on a pull request, and it goes straight to the task queue as a small fix with no digest round trip (see Usability Notes in `CLAUDE.md`).
 - **Review is requested only on green CI**, so a review request means "ready to merge pending your eyes", never "go fix this".
 - **`blocked`** stops the agent cold on an item. The human clears it.
 - **Assignment is a handoff.** An item assigned to the human is skipped, except a Dependabot PR with failing CI, which the agent unassigns and fixes. Reassigning a `blocked` item to the agent account with a question gets it researched and answered, never worked.

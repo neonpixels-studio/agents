@@ -54,6 +54,20 @@ Scope the scan to bound cost: **open PRs plus PRs merged/closed in the last 7 da
 5. **Append a ledger record** for each new candidate: `status: held`, `carried: true`, `source: pr` (steps 1 and 3) or `human` (step 2), `origin_pr_url` set, `date` today. Held items already carry into the ranker pool, so nothing else is needed to feed generation. A step 3 record carries into the packages repo's pool and is promoted there like any other survivor.
 6. **Acknowledge human suggestions** so the human sees them land: on each newly-intaken `/suggest` comment's PR, `gh pr comment <PR-URL> --body "📥 Recorded \`<title>\` to the improvement ledger — it'll compete in the next digest (added to suggestions)."` Skip the ack for agent-sourced blocks (no human waiting on them).
 
+7. **File usability notes (`/usability` comments).** A usability note skips the ledger and the digest: it becomes an issue the Task Queue picks up on this same run (see Usability Notes in CLAUDE.md). Use the `trusted` entries already fetched in step 2, and nothing else: a stranger's `/usability` is ignored and never acknowledged. Any trusted entry whose body has a line beginning `/usability ` is a note; the text after `/usability ` on that line is the note. For each:
+   - **Dedupe by comment id.** Skip the note when `gh issue list --repo <owner>/<repo> --label usability --state all --search "usability-note-<comment-id> in:body" --json number --jq length` is not `0`.
+   - **Create the issue,** unassigned, with the label `usability` (create if missing: `gh label create usability --repo <owner>/<repo> --color 0E8A16 --description "A usability problem noticed while using the app" 2>/dev/null || true`). Title: the note, cut at the first sentence if it runs past about 80 characters. Body:
+     ```
+     <!-- usability-note-<comment-id> -->
+     Usability note from <author>: <PR-URL>#issuecomment-<comment-id>
+
+     > <the note, verbatim>
+
+     Left on "<PR title>" (<PR-URL>). The note may be about that pull request's screen or about something noticed nearby.
+     ```
+   - **Acknowledge it** on the PR: `gh pr comment <PR-URL> --body "Filed as <issue-url>."`
+   - No label other than `usability`, no priority, no ledger record.
+
 ### Phase 1 — Digest promotion (daily)
 
 Runs every run as step 2b, per repo. **The human closing a digest is the trigger.**
@@ -435,6 +449,7 @@ Promoted from improvement digest <digest-url>.
 ### Reporting the scan
 
 Add an **Improvement Scan** section covering:
+- **Usability notes (daily):** per repo, the issues filed from `/usability` comments (URLs), or none.
 - **Intake (daily):** per repo, how many new suggestions were harvested, split by `source` (`pr` vs `human`), with their origin PR URLs. List package suggestions separately: how many went to the packages repo's ledger and from which PRs, any dropped as already covered by an issue, and any PR with a prose package section but no block.
 - **Promotion (daily):** per repo, which closed digests were processed, how many promoted (with new issue URLs, and which were marked `needs-eyes`), how many dismissed, which items a digest comment changed, and any comment that was not applied (box unchecked, unclear, or matched no item).
 - **Generation (Wed & Sun):** per repo, the digest URL, or skip reason (`skipped — already generated today`, `skipped — open digest still awaiting triage`, or `no candidates cleared the bar`).
