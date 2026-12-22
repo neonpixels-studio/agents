@@ -110,6 +110,20 @@ describe('validateConfig', () => {
       'autoMerge.ciFix must be a boolean',
     ],
     [
+      'auto-merge without an agent pull request flag',
+      (config) => delete config.autoMerge.agentPrs,
+      'autoMerge.agentPrs must be a boolean',
+    ],
+    [
+      'agent pull requests merging in a repo the hold rules skip',
+      (config) => {
+        config.autoMerge.agentPrs = true;
+        config.autoMerge.repos = ['basin', 'markpost'];
+        config.needsEyes.repos = ['basin'];
+      },
+      'autoMerge.agentPrs needs markpost in needsEyes.repos as well as autoMerge.repos',
+    ],
+    [
       'auto-merge repos that is not a list',
       (config) => (config.autoMerge.repos = 'basin'),
       'autoMerge.repos must be an array',

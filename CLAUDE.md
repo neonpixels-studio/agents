@@ -404,12 +404,12 @@ If the repo is a dependent (see Cross-Repo Dependencies), add the read-only refe
 
 ## CI-Green Review Gate
 
-`<human>` is only requested as reviewer on a PR whose CI is fully green. A review request means "merge-ready pending your eyes", never "go fix this". **Only the orchestrator requests review**; workers never do (their prompts say so). Workers don't wait on CI either: they push and report, and the gate runs on the next pass.
+`<human>` is only requested as reviewer on a PR whose CI is fully green. A review request means "merge-ready pending your eyes", never "go fix this". Where Auto-Merge applies, a green PR that needs no eyes is merged instead and no review is requested. **Only the orchestrator requests review**; workers never do (their prompts say so). Workers don't wait on CI either: they push and report, and the gate runs on the next pass.
 
 **Gate pass** (after the CI Status Check, every run, every open agent PR and every agent-fixed Dependabot PR that has no review request from `<human>` yet, plus any PR a worker just pushed to):
 
 1. `gh pr checks <PR-URL>` and `gh pr view <PR-URL> --json mergeStateStatus,reviewRequests,labels`.
-2. **All green, not `BEHIND`/`DIRTY`, not `blocked`:** first check Auto-Merge (below); a PR it merges gets no review request. Otherwise run the hold rules on an agent PR (see Needs Eyes), then request review, remove `ci-held` if present:
+2. **All green, not `BEHIND`/`DIRTY`, not `blocked`:** first follow Auto-Merge (below), which also runs the hold rules on an agent PR (see Needs Eyes); a PR it merges gets no review request. Otherwise request review, remove `ci-held` if present:
    `gh api -X POST repos/<owner>/<repo>/pulls/<PR-NUMBER>/requested_reviewers -f "reviewers[]=<human>"` (REST, agent token lacks `read:org`).
 3. **Pending:** do nothing, don't wait. The next daily run picks it up.
 4. **Failing:** first apply Check Re-runs (below): a check it re-runs or holds goes no further here. Then classify each remaining failing check by comparing against the latest `main` run (`gh run list --repo <owner>/<repo> --branch main --limit 1`, then `gh run view`, or `gh api repos/<owner>/<repo>/commits/main/check-runs`):
@@ -458,30 +458,47 @@ Never re-run a check to make a PR eligible for Auto-Merge, and never re-run a ru
 
 ## Auto-Merge
 
-Two kinds of PR can merge without `<human>`'s review, each behind its own flag in the config's `autoMerge`: Dependabot patch and minor bumps that went green untouched (`dependabot`), and `ci-fix` PRs that change only lockfiles and `audit-allowlist.json` (`ciFix`). Both apply only to the repos named in `autoMerge.repos`, never to the shared packages repo. With a flag `false` or a repo not listed, nothing in this section applies and the gate requests review as before.
+Three kinds of PR can merge without `<human>`'s review, each behind its own flag in the config's `autoMerge`:
 
-**The decision is the script's, never yours.** In gate step 2, for each PR authored by Dependabot or labeled `ci-fix`:
+| Flag | Kind | What qualifies |
+| ---- | ---- | -------------- |
+| `dependabot` | `dependabot` | A Dependabot patch or minor bump that went green untouched. |
+| `ciFix` | `ci-fix` | A `ci-fix` PR that changes only lockfiles and `audit-allowlist.json`. |
+| `agentPrs` | `agent` | Any other PR `<agent>` opened that the hold rules did not hold (see Needs Eyes). With this on, review is the exception: only held PRs wait for `<human>`. |
+
+All three apply only to the repos named in `autoMerge.repos`, never to the shared packages repo. With a flag `false` or a repo not listed, that kind never merges and the gate requests review as before.
+
+**The decision is the script's, never yours.** In gate step 2, for each PR authored by Dependabot or by `<agent>`:
 
 ```bash
-gh pr view <PR-URL> --json author,title,body,labels,isDraft,mergeStateStatus,headRefOid,commits,statusCheckRollup,files \
-  | node scripts/auto-merge-eligibility.mjs --config agents.config.json --repo <repo-name>
+hold_decision=$(mktemp)
+node scripts/hold-reasons.mjs --config agents.config.json --repo <owner>/<repo> --pr <PR-NUMBER> > "$hold_decision"
+gh pr view <PR-URL> --json author,title,body,labels,isDraft,mergeStateStatus,headRefOid,commits,statusCheckRollup,files,reviewDecision,reviewRequests,reviews,comments \
+  | node scripts/auto-merge-eligibility.mjs --config agents.config.json --repo <repo-name> --hold-decision "$hold_decision"
+rm -f "$hold_decision"
 ```
+
+For a Dependabot PR, leave out the `hold-reasons.mjs` line and the `--hold-decision` option. For an agent PR, act on the hold decision first (add the label and comment when it says to, see Needs Eyes), then run the second command. If `hold-reasons.mjs` exits non-zero, do not run the second command: request review and report the error.
 
 It prints `{"kind", "eligible", "reasons", "headCommit"}`.
 
 - **`eligible` is `true`:** run `gh pr merge <PR-URL> --squash --match-head-commit <headCommit>` and do not request review. `--match-head-commit` refuses the merge if anything was pushed after the script judged the PR; if it refuses, leave the PR for the next run.
-- **`eligible` is `false`:** request review as the gate says. The `reasons` are not a task list: never push to a PR, re-run a check, or change a label to make it eligible.
+- **`eligible` is `false`:** request review as the gate says. The `reasons` are not a task list: never push to a PR, re-run a check, change a label, or edit a PR body to make it eligible.
 - **The command fails:** request review, and report the error.
+
+An agent PR is not eligible when, among other things: a hold rule fired; it is labeled `needs-eyes`, `blocked`, `ci-held`, or `untrusted-origin`; GitHub reports it blocked, which is what a change to a `CODEOWNERS` path looks like; `<human>`'s review is already requested; or `<human>` commented after its last commit. The script checks all of these. Do not check them yourself in its place.
 
 Never run `gh pr merge` on any other PR, with any other flags, or because a PR looks safe to you. Never use `--admin` or `--auto`. A PR that is red or pending is not eligible; the next run looks again. A PR labeled `needs-eyes` is never eligible (see Needs Eyes).
 
-Report each PR merged this way under "Review gate" in the final report, with its `kind`.
+A merged PR's branch is not required to be up to date with `main`. If two PRs that each passed break `main` together, that is a red `main` and goes through Task Queue item 0.
+
+Report each PR merged this way under "Review gate" in the final report, with its `kind`. For agent PRs, also report each one that was not merged with its `reasons`, and name any that a hold rule held while it carried no `needs-eyes` label.
 
 ## Needs Eyes
 
 `needs-eyes` marks a pull request that `<human>` wants to see before it merges. It is not `blocked`. `blocked` means work does not start. `needs-eyes` means work goes ahead exactly as normal and only the merge waits. Never skip, delay, or reorder an issue or PR because it carries `needs-eyes`.
 
-Every agent PR still gets a review request, so today the label changes nothing about merging. It records which PRs would wait if the rest merged on their own.
+In a repo where `autoMerge.agentPrs` applies, an agent PR that is not held merges on its own once green, and a held one waits for `<human>` (see Auto-Merge). Everywhere else every agent PR still gets a review request, and the label only records which ones would wait.
 
 The label comes from three places:
 
@@ -489,7 +506,7 @@ The label comes from three places:
 - **`<human>`, by hand,** on any issue or PR.
 - **The orchestrator,** when a hold rule fires on a PR in a repo listed in the config's `needsEyes.repos`. An empty list turns the rules off.
 
-**The decision is the script's.** In gate step 2, before requesting review, for each PR authored by `<agent>`:
+**The decision is the script's.** In gate step 2, before the merge decision and before requesting review, for each PR authored by `<agent>` (Auto-Merge shows the two commands together):
 
 ```bash
 node scripts/hold-reasons.mjs --config agents.config.json --repo <owner>/<repo> --pr <PR-NUMBER>
@@ -505,7 +522,7 @@ It prints `{"hold", "released", "labeled", "skipped", "reasons", "headCommit"}`.
 | `hold` is `false` | Nothing. When `released` is `true`, `<human>` removed the label after the last push; do not add it back. |
 | The command exits non-zero | Nothing this run. Report the error; the next run tries again. |
 
-Then request review as the gate says, whatever the output.
+Then continue with Auto-Merge. A held PR is never eligible there, so it gets a review request.
 
 Adding the label (create it if missing: `gh label create needs-eyes --repo <owner>/<repo> --color 1D76DB --description "Show this to the maintainer before it merges" 2>/dev/null || true`):
 
@@ -690,7 +707,7 @@ After all repos, summarize grouped by repo:
 
 ## What You Must Not Do
 
-- Don't merge PRs — the human's job. The one exception is the exact `gh pr merge` command in Auto-Merge, on a PR its script marked eligible.
+- Don't merge PRs on your own judgment. The only merge you ever run is the exact `gh pr merge` command in Auto-Merge, on a PR its script marked eligible. Everything else is the human's to merge.
 - Don't skip tasks without flagging them.
 - Don't assume acceptance criteria; ask if unclear before delegating, on the item itself (see Held for a Decision).
 - Don't open a PR if the repo already has 10 open agent PRs (owner's don't count); skip and continue.

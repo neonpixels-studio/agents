@@ -39,6 +39,7 @@
   "autoMerge": {
     "dependabot": true,
     "ciFix": true,
+    "agentPrs": false,
     "repos": ["basin"]
   },
   "sentry": {

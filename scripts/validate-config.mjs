@@ -34,7 +34,7 @@ export function validateConfig(config) {
     ...validateSharedPackages(config.sharedPackages, knownRepos),
     ...validateImprovementDigests(config.improvementDigests),
     ...validatePackageReleases(config.packageReleases, config.sharedPackages),
-    ...validateAutoMerge(config.autoMerge, config.sharedPackages, knownRepos),
+    ...validateAutoMerge(config, knownRepos),
     ...validateNeedsEyes(config.needsEyes, knownRepos),
     ...validateSentry(config.sentry, knownRepos),
     ...validateSiteScans(config.siteScans, knownRepos),
@@ -216,12 +216,32 @@ function validateNeedsEyes(needsEyes, knownRepos) {
   return unknownRepoErrors(needsEyes.repos, knownRepos, 'needsEyes.repos');
 }
 
-function validateAutoMerge(autoMerge, sharedPackages, knownRepos) {
+// Agent pull requests merge only when the hold rules ran and held nothing, so
+// turning that on for a repo the rules skip would never merge anything.
+function agentPrsWithoutHoldRules(autoMerge, needsEyes) {
+  if (autoMerge.agentPrs !== true) {
+    return [];
+  }
+
+  const holdRuleRepos = needsEyes?.repos ?? [];
+
+  return autoMerge.repos
+    .filter((repo) => !holdRuleRepos.includes(repo))
+    .map(
+      (repo) =>
+        `autoMerge.agentPrs needs ${repo} in needsEyes.repos as well as autoMerge.repos`,
+    );
+}
+
+function validateAutoMerge(
+  { autoMerge, sharedPackages, needsEyes },
+  knownRepos,
+) {
   if (!isObject(autoMerge)) {
     return ['autoMerge must be an object'];
   }
 
-  const notBoolean = ['dependabot', 'ciFix']
+  const notBoolean = ['dependabot', 'ciFix', 'agentPrs']
     .filter((key) => typeof autoMerge[key] !== 'boolean')
     .map((key) => `autoMerge.${key} must be a boolean`);
 
@@ -237,6 +257,7 @@ function validateAutoMerge(autoMerge, sharedPackages, knownRepos) {
     ...notBoolean,
     ...unknownRepoErrors(autoMerge.repos, knownRepos, 'autoMerge.repos'),
     ...packagesRepo,
+    ...agentPrsWithoutHoldRules(autoMerge, needsEyes),
   ];
 }
 
